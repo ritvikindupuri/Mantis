@@ -61,7 +61,7 @@ Application security teams run separate static, dependency, secret, container, a
 ## Tech Stack
 
 - **Orchestrator & API:** Python 3.11+, FastAPI, Uvicorn, Pydantic, Click, HTTPX, Server-Sent Events (SSE)
-- **AI Agent Engine:** Google Gemini (`gemini-2.5-flash` via `GEMINI_API_KEY`) with deterministic offline fallback
+- **AI Agent Engine:** Google Gemini (`gemini-3.5-flash-lite` via `GEMINI_API_KEY`) with deterministic offline fallback
 - **Ephemeral Scanner Toolkits:** Docker, OWASP ZAP 2.17, Trivy 0.77, Grype 0.86, Gitleaks 8.22, Semgrep 1.102, Hadolint 2.12, Dockle 0.4.15
 - **Dashboard & Persistence:** React, TypeScript, Tailwind CSS, Recharts, Lucide Icons, SQLite
 - **Reporting & Testing:** ReportLab, Matplotlib, Pytest

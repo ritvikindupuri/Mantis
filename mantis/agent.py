@@ -52,7 +52,7 @@ class GeminiReasoner:
 
     def __init__(self) -> None:
         self.api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        self.model = os.environ.get("MANTIS_GEMINI_MODEL", "gemini-2.5-flash")
+        self.model = os.environ.get("MANTIS_GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.provider = f"gemini:{self.model}" if self.api_key else "deterministic-fallback"
 
     def _call_gemini(self, prompt: str) -> str | None:
