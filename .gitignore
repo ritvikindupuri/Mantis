@@ -10,3 +10,6 @@ frontend/dist/
 *.env
 .env*
 !samples/vuln-webapp/.env.example
+
+*.egg-info/
+*.tsbuildinfo
