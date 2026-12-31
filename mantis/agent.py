@@ -19,6 +19,8 @@ from mantis.containers import (
     REPO_SCANNER_IMAGE,
     WEB_SCANNER_IMAGE,
     build_target_image_tar,
+    cleanup_temp_directory,
+    LifecycleStep,
     rewrite_target_for_container,
 )
 from mantis.models import (
@@ -252,6 +254,15 @@ def run_assessment(
         if not auth.allowed_active:
             thought = reasoner.plan_thought(recon, auth, [])
             emit(EventType.AGENT_THOUGHT, "Agent reasoning (passive-only mode)", thought, {"provider": reasoner.provider})
+            skipped = LifecycleStep(
+                emit, "container_skipped", "No container created",
+                auth.reason,
+            )
+            skipped.finish(
+                "Containers created: 0\nScanner commands executed: 0\nAssessment limited to passive HTTP/TLS reconnaissance.",
+                status="skipped", containers_created=0,
+            )
+
         elif target_type == TargetType.WEB_APPLICATION:
             planned = ["owasp-zap"]
             thought = reasoner.plan_thought(recon, auth, planned)
@@ -261,8 +272,17 @@ def run_assessment(
             emit(EventType.PHASE_CHANGE, "Phase 3: Preparing Scanners", "Provisioning disposable OWASP ZAP container", {"phase": "container_scan"})
             zap_target, net_mode = rewrite_target_for_container(auth.target_normalized)
             zap_work = Path(tempfile.mkdtemp(prefix="mantis-zap-"))
-            os.chmod(zap_work, 0o777)
             temp_dirs.append(zap_work)
+            work = LifecycleStep(
+                emit, "temp_create", "Prepare web scanner workspace",
+                "Create a temporary directory shared with the web-scanner container so Mantis can read the OWASP ZAP report.",
+                None,
+            )
+            mode = 0o777
+            os.chmod(zap_work, mode)
+            work.finish(
+                f"Created directory: {zap_work}" + chr(10) + f"Permissions: {oct(mode)[2:]}",
+            )
 
             with EphemeralContainerSession(
                 image=WEB_SCANNER_IMAGE,
@@ -389,6 +409,10 @@ def run_assessment(
                     scanners_executed.append("dockle")
                     emit(EventType.AGENT_THOUGHT, f"Dockle completed ({len(dk_f)} findings)", f"CIS container image benchmark flagged {len(dk_f)} hardening check(s).", {"scanner": "dockle", "count": len(dk_f)})
 
+        # Remove temporary scan files before publishing the final summary.
+        while temp_dirs:
+            cleanup_temp_directory(temp_dirs.pop(0), emit)
+
         # Phase 4: Correlation, Deduplication & Synthesis
         emit(EventType.PHASE_CHANGE, "Phase 4: Deduplication & Synthesis", "Correlating findings across scanners and generating executive summary", {"phase": "synthesis"})
         deduped = deduplicate_and_prioritize(all_findings)
@@ -431,4 +455,4 @@ def run_assessment(
         return record
     finally:
         for td in temp_dirs:
-            shutil.rmtree(td, ignore_errors=True)
+            cleanup_temp_directory(td, emit)

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, AlertTriangle, Box, CheckCircle2, ChevronDown, ChevronRight,
-  Cpu, FileText, Lightbulb, Search, ShieldCheck, Terminal,
+  Cpu, FileText, Lightbulb, Loader2, Search, ShieldCheck, Terminal,
 } from "lucide-react";
 import { ScanEvent, ScanRecord } from "../types";
+import { ContainerFrame, LifecycleItem, LifecycleStep } from "./ContainerLifecycle";
 
 const NAMES: Record<string, string> = {
   trivy: "Trivy",
@@ -37,7 +38,7 @@ type CommandStep = {
   results: ScanEvent[];
 };
 type EventGroup = { kind: "group"; key: string; events: ScanEvent[] };
-type Item = CommandStep | EventGroup;
+type Item = CommandStep | EventGroup | LifecycleItem;
 
 function scannerOf(e: ScanEvent): string {
   return typeof e.metadata?.scanner === "string" ? e.metadata.scanner : "";
@@ -80,9 +81,32 @@ function buildItems(events: ScanEvent[]): Item[] {
     else items.push({ kind: "group", key: "group-" + key, events: [e] });
   };
 
+  const lifecycle = new Map<string, LifecycleItem>();
   events.forEach((e, i) => {
     const key = String(e.id ?? i);
     const scanner = scannerOf(e);
+    if (e.event_type === "container_lifecycle") {
+      const id = typeof e.metadata?.lifecycle_id === "string" ? e.metadata.lifecycle_id : "";
+      if (id && e.metadata?.lifecycle_phase === "end") {
+        const existing = lifecycle.get(id);
+        if (existing) {
+          existing.end = e;
+          return;
+        }
+      }
+      const item: LifecycleItem = {
+        kind: "lifecycle", key: "life-" + (id || key),
+        start: id ? e : { ...e, title: friendly(e.title) },
+      };
+      if (!id) {
+        // Older scans recorded a single event for each container operation.
+        item.end = { ...e, metadata: { ...e.metadata, status: "completed" } };
+      } else {
+        lifecycle.set(id, item);
+      }
+      items.push(item);
+      return;
+    }
     if (e.metadata?.stage === "before_command") {
       if (pending) addEvent(pending, String(pending.id ?? i));
       pending = e;
@@ -245,7 +269,7 @@ function Label({ icon: Icon, children }: { icon: typeof Terminal; children: Reac
 export function ScanTimeline({ scan, events }: { scan: ScanRecord; events: ScanEvent[] }) {
   const items = useMemo(() => buildItems(events), [events]);
   const running = scan.status === "running" || scan.status === "queued";
-  const steps = items.filter((i): i is CommandStep => i.kind === "command");
+  const steps = items.filter((i) => i.kind === "command" || i.kind === "lifecycle");
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
 
@@ -281,7 +305,7 @@ export function ScanTimeline({ scan, events }: { scan: ScanRecord; events: ScanE
               <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-pulse" /> Live
             </span>
           )}
-          <span>{steps.length} {steps.length === 1 ? "command" : "commands"}</span>
+          <span>{steps.length} {steps.length === 1 ? "step" : "steps"}</span>
         </div>
       </div>
       <div
@@ -297,11 +321,17 @@ export function ScanTimeline({ scan, events }: { scan: ScanRecord; events: ScanE
             {running ? "Waiting for scan activity..." : "No scan activity recorded."}
           </div>
         )}
-        {items.map((item) => {
+        {(() => {
+          const renderItem = (item: Item): React.ReactNode => {
           if (item.kind === "group") {
+            const phaseOnly = item.events.every((e) => e.event_type === "phase_change");
+            if (phaseOnly) return null;
             return <Group key={item.key} group={item} defaultOpen={steps.length === 0} />;
           }
           number += 1;
+          if (item.kind === "lifecycle") {
+            return <LifecycleStep key={item.key} item={item} number={number} running={running} />;
+          }
           const exit = item.complete?.metadata?.exit_code;
           const duration = item.complete?.metadata?.duration_s;
           const command = item.start
@@ -309,13 +339,23 @@ export function ScanTimeline({ scan, events }: { scan: ScanRecord; events: ScanE
             : "";
           const reason = item.reason?.detail || LEGACY_PURPOSES[item.scanner];
           return (
-            <article key={item.key} data-command-step className="px-5 py-4">
+            <article key={item.key} data-command-step className={"px-5 py-4 " + (running ? "mantis-step-enter" : "")}>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span className="inline-flex items-center justify-center w-5 h-5 rounded-full border border-teal-200 bg-teal-50 text-[11px] font-semibold text-teal-800">
                     {number}
                   </span>
                   <h3 className="text-sm font-semibold text-slate-900">{NAMES[item.scanner] || item.scanner || "Scanner"}</h3>
+                  {(() => {
+                    const meta = (item.start || item.reason)?.metadata || {};
+                    const container = typeof meta.container_name === "string" ? meta.container_name
+                      : typeof meta.container_id === "string" ? meta.container_id : "";
+                    return container ? (
+                      <span className="font-mono text-[11px] text-indigo-700 break-all" title={typeof meta.exec_command === "string" ? meta.exec_command : undefined}>
+                        inside {container}
+                      </span>
+                    ) : null;
+                  })()}
                 </div>
                 <div className="flex items-center gap-3 text-[11px] text-slate-500">
                   {item.complete ? (
@@ -324,7 +364,10 @@ export function ScanTimeline({ scan, events }: { scan: ScanRecord; events: ScanE
                       {typeof duration === "number" ? " · " + duration + "s" : ""}
                     </span>
                   ) : (
-                    <span>{running ? (item.start ? "Running" : "Starting") : "Incomplete"}</span>
+                    <span className="inline-flex items-center gap-1">
+                      {running && <Loader2 className="w-3 h-3 animate-spin motion-reduce:animate-none" />}
+                      {running ? (item.start ? "Running" : "Starting") : "Incomplete"}
+                    </span>
                   )}
                   <span className="font-mono text-[10px]">{time(item.reason || item.start!)}</span>
                 </div>
@@ -367,7 +410,42 @@ export function ScanTimeline({ scan, events }: { scan: ScanRecord; events: ScanE
               </div>
             </article>
           );
-        })}
+        };
+
+          const nodes: React.ReactNode[] = [];
+          let frame: { creation: LifecycleItem; children: React.ReactNode[]; teardown?: LifecycleItem } | null = null;
+          const closeFrame = () => {
+            if (!frame) return;
+            nodes.push(
+              <ContainerFrame key={"frame-" + frame.creation.key} creation={frame.creation}
+                teardown={frame.teardown} scanRunning={running}>
+                {frame.children}
+              </ContainerFrame>
+            );
+            frame = null;
+          };
+
+          for (const item of items) {
+            if (item.kind === "lifecycle" && item.start.metadata?.action === "destroy" && frame) {
+              frame.teardown = item;
+              closeFrame();
+              nodes.push(renderItem(item));
+              continue;
+            }
+            if (frame) {
+              if (item.kind === "group" && item.events.every((e) => e.event_type === "phase_change")) continue;
+              frame.children.push(renderItem(item));
+            } else {
+              nodes.push(renderItem(item));
+            }
+            if (item.kind === "lifecycle" && item.start.metadata?.action === "start" &&
+                item.end?.metadata?.status === "completed") {
+              frame = { creation: item, children: [] };
+            }
+          }
+          closeFrame();
+          return nodes;
+        })()}
         {items.length > 0 && steps.length === 0 && (
           <div className="px-5 py-3 bg-slate-50 text-xs text-slate-500">
             {scan.authorization && !scan.authorization.allowed_active

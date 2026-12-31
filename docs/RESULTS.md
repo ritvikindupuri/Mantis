@@ -29,7 +29,7 @@ Mantis assessed the included deliberately-vulnerable Flask + Docker lab reposito
 </p>
 
 <p align="center">
-  <em>Figure 1: Mantis dashboard showing a repeat container/repository assessment of samples/vuln-webapp with the same 48 findings, with the reasoning, exact command, and output for each scanner step.</em>
+  <em>Figure 1: Mantis dashboard showing a repeat repository assessment of samples/vuln-webapp with the same 48 findings, the recorded container-creation command, and Trivy running inside the scanner container.</em>
 </p>
 
 **What this result shows and means:** Running complementary scanners inside a throwaway container catches distinct risk classes—dependencies (Trivy/Grype), source anti-patterns (Semgrep), hardcoded credentials (Gitleaks), Dockerfile directives (Hadolint), and built-image CIS compliance (Dockle)—while cross-scanner CVE normalization prevents duplicate triage noise.
@@ -50,7 +50,7 @@ Mantis assessed a live local OWASP Juice Shop container (`bkimminich/juice-shop:
 </p>
 
 <p align="center">
-  <em>Figure 2: Mantis dashboard showing the OWASP Juice Shop web DAST assessment with lab_practice_target authorization, OWASP ZAP command and output, scan history, and prioritized findings.</em>
+  <em>Figure 2: Mantis dashboard showing the OWASP Juice Shop assessment, with the ZAP command and output inside the scanner container and the container's removal recorded below it.</em>
 </p>
 
 **What this result shows and means:** Mantis automatically recognized the local OWASP Juice Shop stack, authorized CI-safe ZAP baseline scanning, and surfaced real missing security headers, disclosure issues, and transport risks while leaving zero scanner runtime artifacts on the host.
@@ -71,7 +71,7 @@ To verify that Mantis refuses active scanning against unconfirmed public targets
 </p>
 
 <p align="center">
-  <em>Figure 3: Mantis dashboard confirming passive_recon_only enforcement on an unconfirmed public URL, with no scanner commands run.</em>
+  <em>Figure 3: Mantis dashboard showing an unconfirmed public URL limited to passive reconnaissance, with an explicit record that no container was created and the reason why.</em>
 </p>
 
 **What this result shows and means:** The authorization gate acts as a hard guardrail in the pipeline, ensuring Mantis defaults to safe, non-intrusive inspection unless the target is a local lab environment, an owned repository, or explicitly confirmed by the operator.

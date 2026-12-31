@@ -104,7 +104,7 @@ This builds both disposable runner images locally:
 mantis serve --host 127.0.0.1 --port 8765
 ```
 
-Open `http://127.0.0.1:8765` in your browser to launch scans, follow each step's reasoning, command, and output in Live Commands, reopen past scans from Scan history, delete scans, inspect individual findings, and download PDF reports.
+Open `http://127.0.0.1:8765` in your browser to launch scans, follow container creation, each scanner's reasoning, command, and output, and container removal in Live Commands, reopen past scans from Scan history, delete scans, inspect individual findings, and download PDF reports.
 
 ### Run Assessments from the CLI
 

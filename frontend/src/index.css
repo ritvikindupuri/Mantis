@@ -10,3 +10,41 @@
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   }
 }
+
+@keyframes mantis-container-open {
+  from { opacity: 0; transform: translateY(-4px) scaleY(0.98); border-color: #c7d2fe; }
+  to { opacity: 1; transform: translateY(0) scaleY(1); }
+}
+
+@keyframes mantis-step-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes mantis-container-close {
+  from { border-color: #a5b4fc; }
+  to { border-color: #cbd5e1; }
+}
+
+.mantis-container-open {
+  transform-origin: top center;
+  animation: mantis-container-open 320ms ease-out both;
+  /* Apply only to this element's own entrance; keep later layout changes stable. */
+}
+
+.mantis-step-enter {
+  animation: mantis-step-enter 260ms ease-out both;
+}
+
+.mantis-container-close {
+  animation: mantis-container-close 400ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mantis-container-open,
+  .mantis-step-enter,
+  .mantis-container-close {
+    animation: none;
+    transition: none;
+  }
+}

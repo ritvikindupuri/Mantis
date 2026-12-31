@@ -225,13 +225,56 @@ def generate_pdf_report(record: ScanRecord, events: list[ScanEvent], output_path
         )
         story.append(ftbl)
 
-    # Container Execution Audit Trail
-    cmd_events = [e for e in events if e.event_type.value in {"container_lifecycle", "command_start", "command_complete", "auth_decision"}]
+    # Container lifecycle and scanner audit trail
+    cmd_events = [
+        e for e in events
+        if e.event_type.value in {"container_lifecycle", "command_start", "command_output", "command_complete", "auth_decision"}
+        or (e.event_type.value == "agent_thought" and e.metadata.get("stage") == "before_command")
+    ]
     if cmd_events:
         story.append(Spacer(1, 12))
         story.append(Paragraph("Scanner &amp; Authorization Audit Trail", h2_style))
-        for ev in cmd_events[:30]:
-            story.append(Paragraph(f"[{escape(ev.timestamp[:19])}] <b>{escape(ev.title)}</b> — {escape(ev.detail[:160])}", mono_style))
+        audit_style = ParagraphStyle("AuditMono", parent=mono_style, wordWrap="CJK", leftIndent=8, spaceAfter=2)
+
+        def pdf_lines(text: str) -> str:
+            return escape(text).replace("\n", "<br/>")
+
+        ends = {
+            e.metadata.get("lifecycle_id"): e
+            for e in cmd_events if e.metadata.get("lifecycle_phase") == "end"
+        }
+        for ev in cmd_events:
+            meta = ev.metadata or {}
+            phase = meta.get("lifecycle_phase")
+            if phase == "end":
+                continue
+            heading = f"[{escape(ev.timestamp[:19])}] <b>{escape(ev.title)}</b>"
+            if phase == "start":
+                story.append(Spacer(1, 7))
+                story.append(Paragraph(heading, mono_style))
+                story.append(Paragraph("Reasoning: " + pdf_lines(ev.detail), audit_style))
+                end = ends.get(meta.get("lifecycle_id"))
+                commands = (end.metadata.get("commands") if end else None) or meta.get("commands") or []
+                for command in commands:
+                    label = "Equivalent command: " if meta.get("equivalent") else "Command: "
+                    story.append(Paragraph(label + pdf_lines(str(command)), audit_style))
+                if end:
+                    suffix = f"Output ({escape(str(end.metadata.get('status', 'completed')))}, {escape(str(end.metadata.get('duration_s', 0)))}s):"
+                    story.append(Paragraph(suffix, audit_style))
+                    story.append(Paragraph(pdf_lines(end.detail), audit_style))
+                else:
+                    story.append(Paragraph("Output: no completion recorded.", audit_style))
+            elif ev.event_type.value == "command_start":
+                container = meta.get("container_name") or meta.get("container_id")
+                location = f" inside {escape(str(container))}" if container else ""
+                story.append(Spacer(1, 5))
+                story.append(Paragraph(heading + location, mono_style))
+                story.append(Paragraph("Command: " + pdf_lines(str(meta.get("command") or ev.detail)), audit_style))
+            elif ev.event_type.value == "command_output":
+                # Scanner output is already summarized in findings; avoid duplicating large payloads.
+                continue
+            else:
+                story.append(Paragraph(heading + " — " + pdf_lines(ev.detail), audit_style))
 
     doc.build(story)
     return output_path
