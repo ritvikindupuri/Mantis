@@ -132,6 +132,17 @@ def build_target_image_tar(repo_path: Path, dockerfile_rel: str, emit: Callable[
         subprocess.run(["docker", "rmi", "-f", tag], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+SCANNER_REASONS = {
+    "trivy": "Check the repository's dependencies for known vulnerabilities and its configuration files for misconfigurations.",
+    "grype": "Independently check the repository's packages for known vulnerabilities and compare the results with Trivy.",
+    "gitleaks": "Check the repository for exposed credentials and other secrets.",
+    "semgrep": "Analyze the source code for insecure coding patterns.",
+    "hadolint": "Review the Dockerfile for insecure or nonstandard container build practices.",
+    "dockle": "Audit the built container image against CIS container security benchmarks.",
+    "owasp-zap": "The web application is authorized for scanning. Run an OWASP ZAP baseline scan to check for web security issues.",
+}
+
+
 class EphemeralContainerSession:
     """Context manager that spawns a throwaway scanner container, runs commands, and tears it down."""
 
@@ -175,7 +186,7 @@ class EphemeralContainerSession:
         self.container_id_short = self.container.short_id
         self.emit(
             EventType.CONTAINER_LIFECYCLE,
-            f"Ephemeral container started ({self.container_id_short})",
+            f"Scanner container started ({self.container_id_short})",
             f"Provisioned isolated container from {self.image} (network={self.network_mode or 'bridge'}).",
             {"container_id": self.container_id_short, "image": self.image, "action": "start"},
         )
@@ -184,6 +195,14 @@ class EphemeralContainerSession:
     def exec_command(self, scanner: str, cmd: str, timeout: int = 240) -> tuple[int, str]:
         """Execute a scanner command inside the ephemeral container and emit start/output/complete events."""
         assert self.container is not None
+        reason = SCANNER_REASONS.get(scanner)
+        if reason:
+            self.emit(
+                EventType.AGENT_THOUGHT,
+                f"Preparing {scanner}",
+                reason,
+                {"scanner": scanner, "stage": "before_command", "source": "scan-plan"},
+            )
         self.emit(
             EventType.COMMAND_START,
             f"Running {scanner}",
@@ -224,7 +243,7 @@ class EphemeralContainerSession:
                 self.container.remove(force=True)
                 self.emit(
                     EventType.CONTAINER_LIFECYCLE,
-                    f"Ephemeral container destroyed ({self.container_id_short})",
+                    f"Scanner container removed ({self.container_id_short})",
                     f"Removed disposable container {self.container_id_short} and released all runtime state.",
                     {"container_id": self.container_id_short, "image": self.image, "action": "destroy"},
                 )

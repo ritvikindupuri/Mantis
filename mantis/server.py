@@ -87,6 +87,9 @@ def create_app(store: ScanStore | None = None) -> FastAPI:
 
     @app.delete("/api/scans/{scan_id}")
     def delete_scan(scan_id: str) -> dict:
+        current = scan_store.get_scan(scan_id)
+        if current and current.status in {ScanStatus.QUEUED, ScanStatus.RUNNING}:
+            raise HTTPException(status_code=409, detail="This scan is still running. Delete it after it finishes.")
         deleted = scan_store.delete_scan(scan_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="Scan not found")

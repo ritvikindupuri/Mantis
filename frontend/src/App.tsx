@@ -1,22 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  Box,
-  CheckCircle2,
   ChevronRight,
   Clock,
-  Cpu,
   Download,
   FileText,
   Globe,
   GitBranch,
+  History,
   Lock,
   Search,
   Shield,
   ShieldCheck,
   ShieldOff,
-  Terminal,
   Trash2,
 } from "lucide-react";
 import {
@@ -31,6 +26,7 @@ import {
 } from "recharts";
 import { MantisLogo } from "./components/MantisLogo";
 import { FindingDrawer } from "./components/FindingDrawer";
+import { ScanTimeline } from "./components/ScanTimeline";
 import { Finding, ScanEvent, ScanRecord, Severity } from "./types";
 
 const SEV_COLORS: Record<Severity, string> = {
@@ -55,24 +51,10 @@ function formatTargetLabel(target: string): string {
   return parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : target.slice(-34);
 }
 
-function eventIcon(type: string) {
-  switch (type) {
-    case "agent_thought":
-    case "agent_plan":
-      return <Cpu className="w-4 h-4 text-teal-600 shrink-0" />;
-    case "container_lifecycle":
-      return <Box className="w-4 h-4 text-indigo-600 shrink-0" />;
-    case "auth_decision":
-      return <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />;
-    case "recon_result":
-      return <Search className="w-4 h-4 text-sky-600 shrink-0" />;
-    case "scan_summary":
-      return <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />;
-    case "error":
-      return <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />;
-    default:
-      return <Activity className="w-4 h-4 text-slate-400 shrink-0" />;
-  }
+function formatScanDate(value: string): string {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 export default function App() {
@@ -84,6 +66,12 @@ export default function App() {
   const [authorized, setAuthorized] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ScanRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deletedIds = useRef(new Set<string>());
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selectedId;
 
   // Filters & drawer
   const [sevFilter, setSevFilter] = useState<string>("ALL");
@@ -96,7 +84,7 @@ export default function App() {
   async function fetchScans(selectFirstIfNone = false) {
     const res = await fetch("/api/scans");
     if (!res.ok) return;
-    const data: ScanRecord[] = await res.json();
+    const data: ScanRecord[] = ((await res.json()) as ScanRecord[]).filter((s) => !deletedIds.current.has(s.id));
     setScans(data);
     if (selectFirstIfNone && !selectedId && data.length > 0) {
       const paramId = new URLSearchParams(window.location.search).get("scan");
@@ -111,15 +99,30 @@ export default function App() {
       fetch(`/api/scans/${id}/events`),
     ]);
     if (scanRes.ok) {
-      setActiveScan(await scanRes.json());
+      const detail: ScanRecord = await scanRes.json();
+      if (!deletedIds.current.has(id) && selectedRef.current === id) setActiveScan(detail);
     }
     if (evRes.ok) {
-      setEvents(await evRes.json());
+      const detailEvents: ScanEvent[] = await evRes.json();
+      if (!deletedIds.current.has(id) && selectedRef.current === id) {
+        setEvents((prev) => {
+          const streamed = prev.filter((e) => e.scan_id === id && e.id != null);
+          const merged = [...detailEvents];
+          for (const e of streamed) {
+            if (!merged.some((x) => x.id === e.id)) merged.push(e);
+          }
+          return merged.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+        });
+      }
     }
   }
 
   useEffect(() => {
     fetchScans(true);
+    const timer = window.setInterval(() => {
+      fetchScans(false).catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -128,6 +131,7 @@ export default function App() {
       setEvents([]);
       return;
     }
+    setEvents([]);
     fetchScanDetail(selectedId);
 
     if (sseRef.current) {
@@ -205,7 +209,8 @@ export default function App() {
       }
       const created: ScanRecord = await res.json();
       setTargetInput("");
-      setScans((prev) => [created, ...prev]);
+      setScans((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+      selectedRef.current = created.id;
       setSelectedId(created.id);
       setActiveScan(created);
       setEvents([]);
@@ -216,36 +221,78 @@ export default function App() {
     }
   }
 
-  async function handleDelete(id: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    const res = await fetch(`/api/scans/${id}`, { method: "DELETE" });
-    if (!res.ok) return;
-    const remaining = scans.filter((s) => s.id !== id);
-    setScans(remaining);
-    if (selectedId === id) {
-      setSelectedId(remaining.length > 0 ? remaining[0].id : null);
+  function requestDelete(scan: ScanRecord) {
+    setDeleteError(null);
+    setPendingDelete(scan);
+  }
+
+  async function handleDelete() {
+    if (!pendingDelete || deleting) return;
+    const id = pendingDelete.id;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch("/api/scans/" + id, { method: "DELETE" });
+      if (!res.ok && res.status !== 404) {
+        let message = "Could not delete this scan (" + res.status + "). Try again.";
+        try {
+          const body = await res.json();
+          if (typeof body.detail === "string") message = body.detail;
+        } catch {
+          // Use the default error message.
+        }
+        throw new Error(message);
+      }
+      deletedIds.current.add(id);
+      const remaining = scans.filter((s) => s.id !== id && !deletedIds.current.has(s.id));
+      setScans((prev) => prev.filter((s) => s.id !== id));
+      if (selectedRef.current === id || activeScan?.id === id) {
+        sseRef.current?.close();
+        sseRef.current = null;
+        setSelectedFinding(null);
+        setActiveScan(null);
+        setEvents([]);
+        const next = remaining.length > 0 ? remaining[0].id : null;
+        selectedRef.current = next;
+        setSelectedId(next);
+      }
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("scan") === id) {
+        url.searchParams.delete("scan");
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      }
+      setPendingDelete(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Could not delete this scan. Try again.");
+    } finally {
+      setDeleting(false);
     }
   }
 
-  // Derived data for charts and split panes
-  const agentEvents = useMemo(
-    () =>
-      events.filter(
-        (ev) =>
-          !["command_start", "command_output", "command_complete"].includes(ev.event_type)
-      ),
-    [events]
-  );
-
-  const terminalEvents = useMemo(
-    () =>
-      events.filter((ev) =>
-        ["container_lifecycle", "command_start", "command_output", "command_complete"].includes(
-          ev.event_type
-        )
-      ),
-    [events]
-  );
+  useEffect(() => {
+    if (!pendingDelete) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !deleting) setPendingDelete(null);
+      if (e.key === "Tab") {
+        const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-delete-dialog] button:not(:disabled)"));
+        if (!buttons.length) {
+          e.preventDefault();
+          return;
+        }
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !buttons.includes(document.activeElement as HTMLButtonElement))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingDelete, deleting]);
 
   const severityChartData = useMemo(() => {
     const c = activeScan?.summary?.severity_counts;
@@ -302,7 +349,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       {/* Left Sidebar: Brand & Scan History */}
-      <aside className="w-72 bg-white border-r border-slate-200 flex flex-col shrink-0">
+      <aside className="w-72 bg-white border-r border-slate-200 flex flex-col shrink-0 sticky top-0 h-screen">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3">
           <MantisLogo className="w-9 h-9 shrink-0" />
           <div>
@@ -315,16 +362,18 @@ export default function App() {
           </div>
         </div>
 
-        <div className="px-4 pt-4 pb-2 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Scan History ({scans.length})
-          </span>
+        <div className="px-4 pt-5 pb-3 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <History className="w-4 h-4 text-slate-500" />
+            Scan history
+          </h2>
+          <span className="text-xs font-medium text-slate-500 bg-slate-100 rounded-full px-2 py-0.5">{scans.length}</span>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-1">
+        <nav aria-label="Scan history" className="flex-1 overflow-y-auto px-3 pb-4 space-y-2">
           {scans.length === 0 ? (
-            <div className="px-3 py-8 text-center text-xs text-slate-400">
-              No assessments yet. Enter a repository or web URL above to run your first scan.
+            <div className="px-3 py-8 text-center text-xs text-slate-500">
+              No scans yet. Start a scan to see it here.
             </div>
           ) : (
             scans.map((s) => {
@@ -332,21 +381,27 @@ export default function App() {
               return (
                 <div
                   key={s.id}
-                  onClick={() => setSelectedId(s.id)}
-                  className={`group flex items-start justify-between gap-2 px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${
-                    isSelected
-                      ? "bg-teal-50/80 border border-teal-200/80"
-                      : "hover:bg-slate-50 border border-transparent"
-                  }`}
+                  className={
+                    "rounded-lg border transition-colors " +
+                    (isSelected
+                      ? "bg-teal-50/80 border-teal-200"
+                      : "bg-white hover:bg-slate-50 border-slate-200")
+                  }
                 >
-                  <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => { selectedRef.current = s.id; setSelectedId(s.id); }}
+                    aria-current={isSelected ? "true" : undefined}
+                    title={s.target}
+                    className="block w-full text-left min-w-0 px-3 pt-2.5 pb-1.5 rounded-t-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+                  >
                     <div className="flex items-center gap-1.5">
                       {s.target_type === "web_application" ? (
                         <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       ) : (
                         <GitBranch className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       )}
-                      <span className="text-xs font-semibold text-slate-800 truncate">
+                      <span className="text-[13px] font-semibold text-slate-800 truncate">
                         {formatTargetLabel(s.target)}
                       </span>
                     </div>
@@ -364,7 +419,7 @@ export default function App() {
                               : s.summary.risk_rating === "HIGH"
                               ? "text-orange-600"
                               : s.summary.risk_rating === "MEDIUM"
-                              ? "text-amber-600"
+                              ? "text-amber-700"
                               : "text-emerald-600"
                           }`}
                         >
@@ -372,21 +427,27 @@ export default function App() {
                         </span>
                       )}
                       <span>&bull;</span>
-                      <span>{s.summary.total_findings} findings</span>
+                      <span>{s.summary.total_findings} {s.summary.total_findings === 1 ? "finding" : "findings"}</span>
                     </div>
-                  </div>
-                  <button
-                    onClick={(e) => handleDelete(s.id, e)}
-                    title="Delete scan"
-                    className="opacity-0 group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
+                  <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
+                    <span className="text-[11px] text-slate-500 truncate">{formatScanDate(s.created_at)}</span>
+                    <button
+                      type="button"
+                      onClick={() => requestDelete(s)}
+                      aria-label={"Delete scan " + formatTargetLabel(s.target)}
+                      title="Delete scan"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 -mr-1 rounded text-[11px] font-medium text-slate-600 hover:text-red-700 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400 transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </div>
                 </div>
               );
             })
           )}
-        </div>
+        </nav>
       </aside>
 
       {/* Main Content */}
@@ -501,6 +562,14 @@ export default function App() {
                     Download PDF Report
                   </a>
                 )}
+                <button
+                  type="button"
+                  onClick={() => requestDelete(activeScan)}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-slate-200 hover:bg-red-50 hover:border-red-200 rounded-lg transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete scan
+                </button>
               </div>
             </div>
 
@@ -540,94 +609,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Split Live Execution View: Agent Reasoning + Ephemeral Container Terminal */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Left: Agent Reasoning & Lifecycle */}
-              <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl flex flex-col max-h-[370px]">
-                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                    <Cpu className="w-4 h-4 text-teal-600" />
-                    Agent Reasoning &amp; Pipeline Stream
-                  </div>
-                  <span className="text-[11px] text-slate-400">{agentEvents.length} events</span>
-                </div>
-                <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-                  {agentEvents.length === 0 ? (
-                    <div className="text-xs text-slate-400 py-8 text-center">
-                      Waiting for agent events...
-                    </div>
-                  ) : (
-                    agentEvents.map((ev, idx) => (
-                      <div key={ev.id ?? idx} className="flex items-start gap-2.5">
-                        <div className="mt-0.5">{eventIcon(ev.event_type)}</div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-800">
-                              {ev.title}
-                            </span>
-                            <span className="font-mono text-[10px] text-slate-400 shrink-0">
-                              {ev.timestamp.slice(11, 19)}
-                            </span>
-                          </div>
-                          {ev.detail && (
-                            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                              {ev.detail}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Right: Ephemeral Container Console */}
-              <div className="lg:col-span-6 bg-slate-950 text-slate-100 rounded-xl border border-slate-800 flex flex-col max-h-[370px]">
-                <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <Terminal className="w-4 h-4 text-teal-400" />
-                    Ephemeral Container Execution
-                  </div>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {activeScan.target_type === "web_application"
-                      ? "mantis-toolkit-web"
-                      : "mantis-toolkit-repo"}
-                  </span>
-                </div>
-                <div className="flex-1 overflow-y-auto px-4 py-3 font-mono text-[11.5px] space-y-2.5">
-                  {terminalEvents.length === 0 ? (
-                    <div className="text-slate-500 py-8 text-center">
-                      {activeScan.authorization && !activeScan.authorization.allowed_active
-                        ? "Passive-recon-only mode: no active container provisioned."
-                        : "Waiting for container provisioning..."}
-                    </div>
-                  ) : (
-                    terminalEvents.map((ev, idx) => (
-                      <div key={ev.id ?? idx} className="leading-relaxed">
-                        {ev.event_type === "command_start" ? (
-                          <div className="text-teal-300">
-                            <span className="text-slate-500">$ </span>
-                            {ev.detail}
-                          </div>
-                        ) : ev.event_type === "container_lifecycle" ? (
-                          <div className="text-indigo-300">
-                            [docker] {ev.title}
-                          </div>
-                        ) : ev.event_type === "command_complete" ? (
-                          <div className="text-emerald-400">
-                            &rarr; {ev.title}
-                          </div>
-                        ) : (
-                          <pre className="text-slate-400 text-[10.5px] pl-3 border-l border-slate-800 whitespace-pre-wrap break-all max-h-24 overflow-hidden">
-                            {ev.detail}
-                          </pre>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
+            <ScanTimeline key={activeScan.id} scan={activeScan} events={events} />
 
             {/* Charts & Recon Stack Row */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -823,6 +805,39 @@ export default function App() {
 
       {/* Click-to-open Finding Detail Drawer */}
       <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/25 p-4"
+          onClick={() => { if (!deleting) setPendingDelete(null); }}
+        >
+          <div
+            data-delete-dialog
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-scan-title"
+            aria-describedby="delete-scan-description"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-xl p-6"
+          >
+            <h2 id="delete-scan-title" className="text-base font-semibold text-slate-900">Delete scan?</h2>
+            <p className="mt-3 text-sm font-medium text-slate-800 break-all">{formatTargetLabel(pendingDelete.target)}</p>
+            <p id="delete-scan-description" className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+              This permanently removes the scan, its findings, and its report. This can't be undone.
+            </p>
+            {deleteError && <p role="alert" className="mt-3 text-sm text-red-700">{deleteError}</p>}
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" autoFocus disabled={deleting} onClick={() => setPendingDelete(null)}
+                className="px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg disabled:opacity-50">
+                Cancel
+              </button>
+              <button type="button" disabled={deleting} onClick={handleDelete}
+                className="px-3.5 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-50">
+                {deleting ? "Deleting..." : "Delete scan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

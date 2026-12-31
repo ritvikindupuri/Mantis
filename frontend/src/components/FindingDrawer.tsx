@@ -95,7 +95,7 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose }) => {
               <div className="text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
                 Evidence
               </div>
-              <pre className="font-mono text-xs bg-slate-900 text-slate-100 rounded-md p-3 overflow-x-auto whitespace-pre-wrap">
+              <pre className="font-mono text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-md p-3 overflow-x-auto whitespace-pre-wrap">
                 {finding.evidence}
               </pre>
             </div>

@@ -54,7 +54,7 @@ Application security teams run separate static, dependency, secret, container, a
 2. **Authorization Gate:** Mantis evaluates whether the target is a local lab practice app, an operator-owned repository, or an explicitly confirmed URL; unconfirmed public targets are restricted to passive reconnaissance only.
 3. **Reconnaissance & Classification:** The orchestration engine fingerprints the target stack (frameworks, HTTP headers, manifests, Dockerfiles) and publishes structured lifecycle events over SSE.
 4. **Agent Planning & Correlation:** The Gemini agent loop (with deterministic offline fallback) selects the ordered scanner sequence, interprets tool output, merges overlapping CVEs across scanners, and writes the executive summary.
-5. **Ephemeral Docker Execution:** The container provisioner spawns an isolated disposable runner (`mantis-toolkit-web` for OWASP ZAP or `mantis-toolkit-repo` for Trivy, Grype, Gitleaks, Semgrep, Hadolint, and Dockle), executes each scanner, and destroys the container upon completion.
+5. **Run Scanners:** The container provisioner spawns an isolated disposable runner (`mantis-toolkit-web` for OWASP ZAP or `mantis-toolkit-repo` for Trivy, Grype, Gitleaks, Semgrep, Hadolint, and Dockle), executes each scanner, and destroys the container upon completion.
 6. **Persistence:** Normalized findings, event streams, and scan metadata are stored in SQLite with full history listing and deletion.
 7. **Operator Delivery:** Results stream in real time to the React dashboard and export as a chart-backed PDF report.
 
@@ -104,7 +104,7 @@ This builds both disposable runner images locally:
 mantis serve --host 127.0.0.1 --port 8765
 ```
 
-Open `http://127.0.0.1:8765` in your browser to launch scans, monitor live agent reasoning and ephemeral container commands, browse or delete past scans, inspect individual findings, and download PDF reports.
+Open `http://127.0.0.1:8765` in your browser to launch scans, follow each step's reasoning, command, and output in Live Commands, reopen past scans from Scan history, delete scans, inspect individual findings, and download PDF reports.
 
 ### Run Assessments from the CLI
 

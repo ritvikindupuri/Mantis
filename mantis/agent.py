@@ -258,7 +258,7 @@ def run_assessment(
             emit(EventType.AGENT_THOUGHT, "Agent planning web DAST toolkit", thought, {"provider": reasoner.provider, "planned": planned})
             emit(EventType.AGENT_PLAN, "Selected toolkit: mantis-toolkit-web (OWASP ZAP)", "Will execute OWASP ZAP headless baseline DAST inside an isolated disposable container.", {"scanners": planned, "image": WEB_SCANNER_IMAGE})
 
-            emit(EventType.PHASE_CHANGE, "Phase 3: Ephemeral Container Execution", "Provisioning disposable OWASP ZAP container", {"phase": "container_scan"})
+            emit(EventType.PHASE_CHANGE, "Phase 3: Preparing Scanners", "Provisioning disposable OWASP ZAP container", {"phase": "container_scan"})
             zap_target, net_mode = rewrite_target_for_container(auth.target_normalized)
             zap_work = Path(tempfile.mkdtemp(prefix="mantis-zap-"))
             os.chmod(zap_work, 0o777)
@@ -308,7 +308,7 @@ def run_assessment(
                 {"scanners": planned, "image": REPO_SCANNER_IMAGE},
             )
 
-            emit(EventType.PHASE_CHANGE, "Phase 3: Ephemeral Container Execution", "Provisioning disposable DevSecOps scanner container", {"phase": "container_scan"})
+            emit(EventType.PHASE_CHANGE, "Phase 3: Preparing Scanners", "Provisioning disposable DevSecOps scanner container", {"phase": "container_scan"})
 
             dockle_tar: Path | None = None
             volumes: dict[str, dict[str, str]] = {

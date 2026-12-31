@@ -229,7 +229,7 @@ def generate_pdf_report(record: ScanRecord, events: list[ScanEvent], output_path
     cmd_events = [e for e in events if e.event_type.value in {"container_lifecycle", "command_start", "command_complete", "auth_decision"}]
     if cmd_events:
         story.append(Spacer(1, 12))
-        story.append(Paragraph("Ephemeral Container &amp; Authorization Audit Trail", h2_style))
+        story.append(Paragraph("Scanner &amp; Authorization Audit Trail", h2_style))
         for ev in cmd_events[:30]:
             story.append(Paragraph(f"[{escape(ev.timestamp[:19])}] <b>{escape(ev.title)}</b> — {escape(ev.detail[:160])}", mono_style))
 
