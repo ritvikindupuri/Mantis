@@ -120,7 +120,7 @@ def poly_arrow(points: list[tuple[float, float]], label: str = "", lx: float = 0
 
 
 def build_architecture_svg() -> str:
-    W, H = 1600, 910
+    W, H = 1780, 1010
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
         '<defs>'
@@ -132,52 +132,90 @@ def build_architecture_svg() -> str:
         '</marker>'
         '</defs>',
         f'<rect width="{W}" height="{H}" fill="#FFFFFF"/>',
-        # Header
         f'<text x="44" y="46" font-family="{FONT}" font-size="24" font-weight="bold" fill="#0F172A">Mantis System Architecture</text>',
         f'<text x="44" y="70" font-family="{FONT}" font-size="13.5" fill="#475569">Autonomous DevSecOps assessment pipeline with authorization gating, ephemeral Docker toolkits, and live SSE streaming</text>',
     ]
 
-    # Boundary 1: Target Surface (y=124..818)
-    parts.append(boundary(40, 124, 270, 694, "1. Target Surface", stroke="#0284C7", fill="#F0F9FF"))
-    parts.append(card(68, 190, 214, 120, "target", "Web Application", "Local lab or owned URL", border="#7DD3FC", step="1"))
-    parts.append(card(68, 390, 214, 120, "github", "Git Repository", "Owned repo or Dockerfile", border="#7DD3FC", step="1"))
-    parts.append(card(68, 600, 214, 120, "gate", "Authorization Gate", "Enforces ownership policy", border="#34D399", step="2"))
+    def line(points: list[tuple[float, float]], head: bool = True) -> str:
+        pts = " ".join(f"{x},{y}" for x, y in points)
+        marker = ' marker-end="url(#arr)"' if head else ""
+        return f'<polyline points="{pts}" fill="none" stroke="#475569" stroke-width="2" stroke-linejoin="round"{marker}/>'
 
-    # Boundary 2: Mantis Orchestration Core
-    parts.append(boundary(368, 124, 412, 694, "2. Mantis Orchestration Core", stroke="#0F766E", fill="#F0FDFA"))
-    parts.append(card(398, 186, 352, 120, "fastapi", "FastAPI & CLI Engine", "Recon, classifier, and SSE broker", border="#5EEAD4", step="3"))
-    parts.append(card(398, 385, 352, 120, "gemini", "Gemini Agent Loop", "Plans tools and deduplicates CVEs", border="#C4B5FD", step="4"))
-    parts.append(card(398, 600, 352, 120, "sqlite", "SQLite History Store", "Persists scans, events, and findings", border="#94A3B8", step="6"))
+    def pill(lx: float, ly: float, label: str) -> str:
+        pw = len(label) * 6.8 + 18
+        return (
+            f'<rect x="{lx - pw/2}" y="{ly - 11}" width="{pw}" height="20" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>'
+            f'<text x="{lx}" y="{ly + 3}" text-anchor="middle" font-family="{FONT}" font-size="10.5" font-weight="bold" fill="#334155">{esc(label)}</text>'
+        )
 
-    # Boundary 3: Ephemeral Docker Isolation Boundary (dashed trust boundary)
-    parts.append(boundary(848, 124, 356, 694, "3. Ephemeral Docker Boundary", stroke="#2563EB", fill="#EFF6FF", dashed=True))
-    parts.append(card(880, 186, 292, 120, "docker", "Container Provisioner", "Spawns and destroys throwaway runners", border="#93C5FD", step="5"))
-    parts.append(card(880, 368, 292, 118, "owasp", "OWASP ZAP Runner", "Headless baseline web DAST scan", border="#93C5FD"))
-    parts.append(card(880, 520, 292, 118, "trivy", "Trivy & Grype SCA", "CVEs, IaC, Hadolint, Dockle", border="#93C5FD"))
-    parts.append(card(880, 672, 292, 118, "semgrep", "Semgrep & Gitleaks", "SAST rules and secret detection", border="#93C5FD"))
+    # Boundaries (top 140, bottom 880)
+    parts.append(boundary(36, 140, 470, 740, "1. Target Surface", stroke="#0284C7", fill="#F0F9FF"))
+    parts.append(boundary(576, 140, 420, 740, "2. Mantis Orchestration Core", stroke="#0F766E", fill="#F0FDFA"))
+    parts.append(boundary(1066, 140, 380, 740, "3. Ephemeral Docker Boundary", stroke="#2563EB", fill="#EFF6FF", dashed=True))
+    parts.append(boundary(1516, 140, 228, 740, "4. Operator Delivery", stroke="#475569", fill="#F8FAFC"))
 
-    # Boundary 4: Operator Outputs
-    parts.append(boundary(1264, 124, 296, 694, "4. Operator Delivery", stroke="#475569", fill="#F8FAFC"))
-    parts.append(card(1294, 240, 236, 124, "react", "React Dashboard", "Live thoughts, terminal, history", border="#CBD5E1", step="7"))
-    parts.append(card(1294, 535, 236, 124, "pdf", "PDF Report", "Charts, findings, remediation", border="#FCA5A5", step="7"))
+    # 1. Target Surface: two targets merge into one Authorization Gate
+    parts.append(card(60, 200, 190, 120, "target", "Web Application", "Local lab or owned URL", border="#7DD3FC", step="1"))
+    parts.append(card(60, 560, 190, 120, "github", "Git Repository", "Owned repo or Dockerfile", border="#7DD3FC", step="1"))
+    parts.append(card(300, 380, 186, 120, "gate", "Authorization Gate", "Enforces ownership policy", border="#34D399", step="2"))
 
-    # Arrows (all routed cleanly in gutters with zero box/header overlaps)
-    parts.append(arrow(282, 246, 398, 246, "HTTP target", label_dy=-14))
-    parts.append(arrow(282, 445, 398, 268, "Repo path", label_dy=16))
-    parts.append(poly_arrow([(398, 290), (338, 290), (338, 660), (282, 660)], "Check policy", 338, 515))
-    parts.append(arrow(282, 635, 398, 455, "Auth decision", label_dy=16))
-    parts.append(arrow(574, 306, 574, 385, "Recon profile", label_dy=0))
-    parts.append(arrow(750, 425, 880, 246, "Toolkit plan", label_dy=-14))
-    parts.append(arrow(1026, 306, 1026, 368, "Web DAST", label_dy=0))
-    parts.append(poly_arrow([(1172, 246), (1222, 246), (1222, 579), (1172, 579)], "Repo mount", 1222, 440))
-    parts.append(poly_arrow([(880, 579), (814, 579), (814, 460), (750, 460)], "JSON findings", 814, 520))
-    parts.append(arrow(574, 505, 574, 600, "Deduped results", label_dy=0))
+    # 2. Orchestration Core
+    parts.append(card(604, 200, 364, 120, "fastapi", "FastAPI & CLI Engine", "Recon, classifier, and SSE broker", border="#5EEAD4", step="3"))
+    parts.append(card(604, 400, 364, 120, "gemini", "Gemini Agent Loop", "Plans tools and deduplicates CVEs", border="#C4B5FD", step="4"))
+    parts.append(card(604, 640, 364, 120, "sqlite", "SQLite History Store", "Persists scans, events, and findings", border="#94A3B8", step="6"))
 
-    # Top gutter SSE stream arrow (above boundaries at y=98)
-    parts.append(poly_arrow([(574, 186), (574, 98), (1412, 98), (1412, 240)], "Live SSE stream", 1020, 98))
+    # 3. Ephemeral Docker Boundary
+    parts.append(card(1090, 200, 290, 120, "docker", "Container Provisioner", "Spawns and destroys throwaway runners", border="#93C5FD", step="5"))
+    parts.append(card(1090, 380, 290, 118, "owasp", "OWASP ZAP Runner", "Headless baseline web DAST scan", border="#93C5FD"))
+    parts.append(card(1090, 540, 290, 118, "trivy", "Trivy & Grype SCA", "CVEs, IaC, Hadolint, Dockle", border="#93C5FD"))
+    parts.append(card(1090, 700, 290, 118, "semgrep", "Semgrep & Gitleaks", "SAST rules and secret detection", border="#93C5FD"))
 
-    # Bottom gutter PDF generation arrow (below boundaries at y=858)
-    parts.append(poly_arrow([(574, 720), (574, 858), (1412, 858), (1412, 659)], "Render PDF report", 1020, 858))
+    # 4. Operator Delivery
+    parts.append(card(1534, 240, 192, 124, "react", "React Dashboard", "Live thoughts, terminal, history", border="#CBD5E1", step="7"))
+    parts.append(card(1534, 560, 192, 124, "pdf", "PDF Report", "Charts, findings, remediation", border="#FCA5A5", step="7"))
+
+    # Targets -> Authorization Gate (merge bus at x=276, single arrow into gate)
+    parts.append(line([(250, 260), (276, 260)], head=False))
+    parts.append(line([(250, 620), (276, 620)], head=False))
+    parts.append(line([(276, 260), (276, 620)], head=False))
+    parts.append(line([(276, 440), (300, 440)]))
+    parts.append(pill(276, 330, "HTTP target"))
+    parts.append(pill(276, 550, "Repo path"))
+
+    # Gate -> FastAPI
+    parts.append(line([(486, 440), (540, 440), (540, 260), (604, 260)]))
+    parts.append(pill(540, 350, "Auth decision"))
+
+    # Core vertical flow
+    parts.append(line([(786, 320), (786, 400)]))
+    parts.append(pill(786, 360, "Recon profile"))
+    parts.append(line([(786, 520), (786, 640)]))
+    parts.append(pill(786, 580, "Deduped results"))
+
+    # Gemini -> Provisioner (toolkit plan) via gutter x=1031
+    parts.append(line([(968, 440), (1031, 440), (1031, 260), (1090, 260)]))
+    parts.append(pill(1031, 350, "Toolkit plan"))
+
+    # Provisioner -> scanners via right spine x=1412
+    parts.append(line([(1380, 260), (1412, 260)], head=False))
+    parts.append(line([(1412, 260), (1412, 759)], head=False))
+    parts.append(line([(1412, 439), (1380, 439)]))
+    parts.append(line([(1412, 599), (1380, 599)]))
+    parts.append(line([(1412, 759), (1380, 759)]))
+    parts.append(pill(1412, 350, "Web DAST"))
+    parts.append(pill(1412, 680, "Repo mount"))
+
+    # Findings back: lower gutter y=600, lane x=1012, into Gemini bottom-right area
+    parts.append(line([(1090, 600), (1012, 600), (1012, 490), (968, 490)]))
+    parts.append(pill(1012, 560, "JSON findings"))
+
+    # SSE: top gutter y=108
+    parts.append(line([(786, 200), (786, 108), (1630, 108), (1630, 240)]))
+    parts.append(pill(1200, 108, "Live SSE stream"))
+
+    # PDF: bottom gutter y=930
+    parts.append(line([(786, 760), (786, 930), (1630, 930), (1630, 684)]))
+    parts.append(pill(1200, 930, "Render PDF report"))
 
     parts.append("</svg>")
     return "".join(parts)
@@ -188,7 +226,7 @@ def main() -> None:
     cairosvg.svg2png(bytestring=LOGO_SVG.encode("utf-8"), write_to=str(OUT_DIR / "logo.png"), output_width=512, output_height=512)
     arch_svg = build_architecture_svg()
     (OUT_DIR / "architecture.svg").write_text(arch_svg, encoding="utf-8")
-    cairosvg.svg2png(bytestring=arch_svg.encode("utf-8"), write_to=str(OUT_DIR / "architecture.png"), output_width=1600, output_height=910)
+    cairosvg.svg2png(bytestring=arch_svg.encode("utf-8"), write_to=str(OUT_DIR / "architecture.png"), output_width=1780, output_height=1010)
     print("Regenerated logo.png and architecture.png")
 
 
