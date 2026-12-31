@@ -85,6 +85,8 @@ function buildItems(events: ScanEvent[]): Item[] {
   events.forEach((e, i) => {
     const key = String(e.id ?? i);
     const scanner = scannerOf(e);
+    // Result snapshots are rendered in the summary cards, charts, and findings table.
+    if (e.event_type === "results_update") return;
     if (e.event_type === "container_lifecycle") {
       const id = typeof e.metadata?.lifecycle_id === "string" ? e.metadata.lifecycle_id : "";
       if (id && e.metadata?.lifecycle_phase === "end") {

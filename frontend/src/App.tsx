@@ -27,6 +27,8 @@ import {
 import { MantisLogo } from "./components/MantisLogo";
 import { FindingDrawer } from "./components/FindingDrawer";
 import { ScanTimeline } from "./components/ScanTimeline";
+import { AnimatedNumber, buildScannerData, ChartTooltip, useReducedMotion, useStagedData } from "./components/LiveResults";
+import { deriveLiveResults, SEVERITIES } from "./liveResults";
 import { Finding, ScanEvent, ScanRecord, Severity } from "./types";
 
 const SEV_COLORS: Record<Severity, string> = {
@@ -171,6 +173,7 @@ export default function App() {
       "command_start",
       "command_output",
       "command_complete",
+      "results_update",
       "scan_summary",
       "error",
     ];
@@ -294,42 +297,63 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [pendingDelete, deleting]);
 
+  const liveResults = useMemo(() => deriveLiveResults(activeScan, events), [activeScan, events]);
+  const viewScan = liveResults.scan;
+  const reducedMotion = useReducedMotion();
+
+  // Keep transitions enabled for a scan watched live, including its final update.
+  const [watchedScan, setWatchedScan] = useState<string | null>(null);
+  useEffect(() => {
+    if (activeScan?.status === "running" || activeScan?.status === "queued") {
+      setWatchedScan(activeScan.id);
+    } else {
+      setWatchedScan((prev) => prev === activeScan?.id ? prev : null);
+    }
+  }, [activeScan?.id, activeScan?.status]);
+  const isLive = activeScan?.status === "running" || activeScan?.status === "queued";
+  const animateResults = !reducedMotion && !!activeScan && (isLive || watchedScan === activeScan.id);
+
   const severityChartData = useMemo(() => {
-    const c = activeScan?.summary?.severity_counts;
+    const c = viewScan?.summary?.severity_counts;
     if (!c) return [];
-    return (["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"] as Severity[]).map((sev) => ({
+    return SEVERITIES.map((sev) => ({
       name: sev,
       count: c[sev] ?? 0,
       fill: SEV_COLORS[sev],
     }));
-  }, [activeScan]);
+  }, [viewScan]);
 
-  const scannerChartData = useMemo(() => {
-    if (!activeScan) return [];
-    const counts: Record<string, number> = {};
-    for (const f of activeScan.findings) {
-      const scs = f.scanners?.length ? f.scanners : [f.scanner || "other"];
-      for (const sc of scs) {
-        counts[sc] = (counts[sc] || 0) + 1;
-      }
-    }
-    return Object.entries(counts)
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count);
-  }, [activeScan]);
+  const scannerChartData = useMemo(
+    () => buildScannerData(viewScan?.findings ?? []),
+    [viewScan]
+  );
+
+  const severityStage = useMemo(
+    () => ({ data: severityChartData, total: viewScan?.findings.length ?? 0 }),
+    [severityChartData, viewScan]
+  );
+  const scannerStage = useMemo(
+    () => ({ data: scannerChartData, total: viewScan?.findings.length ?? 0 }),
+    [scannerChartData, viewScan]
+  );
+  const delayedSeverity = useStagedData(severityStage, 140, animateResults, activeScan?.id);
+  const delayedScanner = useStagedData(scannerStage, 260, animateResults, activeScan?.id);
+
+  const severityChartRef = useRef<HTMLDivElement>(null);
+  const scannerChartRef = useRef<HTMLDivElement>(null);
 
   const availableScanners = useMemo(() => {
-    if (!activeScan) return [];
+    if (!viewScan) return [];
     const set = new Set<string>();
-    activeScan.findings.forEach((f) =>
+    viewScan.findings.forEach((f) =>
       (f.scanners?.length ? f.scanners : [f.scanner]).forEach((s) => set.add(s))
     );
     return Array.from(set).sort();
-  }, [activeScan]);
+  }, [viewScan]);
 
   const filteredFindings = useMemo(() => {
-    if (!activeScan) return [];
-    return activeScan.findings.filter((f) => {
+    if (!viewScan) return [];
+    return viewScan.findings.filter((f) => {
       if (sevFilter !== "ALL" && f.severity !== sevFilter) return false;
       const scs = f.scanners?.length ? f.scanners : [f.scanner];
       if (scannerFilter !== "ALL" && !scs.includes(scannerFilter)) return false;
@@ -344,7 +368,9 @@ export default function App() {
       }
       return true;
     });
-  }, [activeScan, sevFilter, scannerFilter, searchQuery]);
+  }, [viewScan, sevFilter, scannerFilter, searchQuery]);
+
+  const delayedFindings = useStagedData(filteredFindings, 380, animateResults, activeScan?.id);
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -378,6 +404,10 @@ export default function App() {
           ) : (
             scans.map((s) => {
               const isSelected = s.id === selectedId;
+              const historyCount =
+                viewScan && viewScan.id === s.id && s.status !== "completed"
+                  ? viewScan.summary.total_findings
+                  : s.summary.total_findings;
               return (
                 <div
                   key={s.id}
@@ -427,7 +457,7 @@ export default function App() {
                         </span>
                       )}
                       <span>&bull;</span>
-                      <span>{s.summary.total_findings} {s.summary.total_findings === 1 ? "finding" : "findings"}</span>
+                      <span>{historyCount} {historyCount === 1 ? "finding" : "findings"}</span>
                     </div>
                   </button>
                   <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
@@ -574,14 +604,29 @@ export default function App() {
             </div>
 
             {/* Sleek Horizontal KPI Strip */}
-            <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 sm:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden" data-results-summary>
+              {isLive && (
+                <div role="status" className="px-4 py-2 border-b border-slate-100 bg-teal-50/50 flex items-center justify-between gap-3 text-[11px] text-teal-800">
+                  <span className="inline-flex items-center gap-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-600 animate-pulse motion-reduce:animate-none" />
+                    {liveResults.progress}
+                  </span>
+                  {liveResults.total > 0 && (
+                    <div className="w-28 h-1 rounded-full bg-teal-100 overflow-hidden" aria-hidden="true">
+                      <div className="h-full bg-teal-600 transition-[width] duration-500 motion-reduce:transition-none"
+                        style={{ width: Math.min(100, (liveResults.completed / liveResults.total) * 100) + "%" }} />
+                    </div>
+                  )}
+                </div>
+              )}
+            <div className="grid grid-cols-2 sm:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
               <div className="px-4 py-3.5">
                 <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
                   Risk Score
                 </div>
                 <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="text-2xl font-bold text-slate-900">
-                    {activeScan.summary.risk_score}
+                  <span className="text-2xl font-bold text-slate-900" data-metric="risk">
+                    <AnimatedNumber key={activeScan.id} value={(viewScan ?? activeScan).summary.risk_score} animate={animateResults} />
                   </span>
                   <span className="text-xs text-slate-400">/ 100</span>
                 </div>
@@ -594,8 +639,9 @@ export default function App() {
                   <div
                     className="mt-1 text-2xl font-bold"
                     style={{ color: SEV_COLORS[sev] }}
+                    data-metric={sev}
                   >
-                    {activeScan.summary.severity_counts?.[sev] ?? 0}
+                    <AnimatedNumber key={activeScan.id} value={(viewScan ?? activeScan).summary.severity_counts?.[sev] ?? 0} animate={animateResults} />
                   </div>
                 </div>
               ))}
@@ -603,11 +649,12 @@ export default function App() {
                 <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
                   Scanners Run
                 </div>
-                <div className="mt-1 text-2xl font-bold text-slate-900">
-                  {activeScan.summary.scanners_executed?.length ?? 0}
+                <div className="mt-1 text-2xl font-bold text-slate-900" data-metric="scanners">
+                  <AnimatedNumber key={activeScan.id} value={(viewScan ?? activeScan).summary.scanners_executed?.length ?? 0} animate={animateResults} />
                 </div>
               </div>
             </div>
+  </div>
 
             <ScanTimeline key={activeScan.id} scan={activeScan} events={events} />
 
@@ -617,9 +664,9 @@ export default function App() {
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
                   Severity Distribution
                 </h3>
-                <div className="h-48">
+                <div className="h-48" ref={severityChartRef} data-chart="severity">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={severityChartData} layout="vertical" margin={{ left: 6, right: 16 }}>
+                    <BarChart key={activeScan.id} data={delayedSeverity.data} layout="vertical" margin={{ left: 6, right: 16 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" horizontal={false} />
                       <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "#64748B" }} />
                       <YAxis
@@ -628,9 +675,23 @@ export default function App() {
                         width={68}
                         tick={{ fontSize: 11, fill: "#334155", fontWeight: 600 }}
                       />
-                      <Tooltip />
-                      <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false}>
-                        {severityChartData.map((entry, idx) => (
+                      <Tooltip
+                        cursor={{ fill: "#F8FAFC" }}
+                        isAnimationActive={false}
+                        content={(props) => (
+                          <ChartTooltip
+                            active={props.active}
+                            payload={props.payload as unknown as ReadonlyArray<{ payload?: (typeof delayedSeverity.data)[number] }>}
+                            coordinate={props.coordinate as { x?: number; y?: number } | undefined}
+                            total={delayedSeverity.total}
+                            kind="severity"
+                            anchor={severityChartRef}
+                          />
+                        )}
+                      />
+                      <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={animateResults}
+                        animationDuration={650} animationEasing="ease-out" background={false}>
+                        {delayedSeverity.data.map((entry, idx) => (
                           <Cell key={idx} fill={entry.fill} />
                         ))}
                       </Bar>
@@ -643,9 +704,9 @@ export default function App() {
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
                   Findings by Scanner
                 </h3>
-                <div className="h-48">
+                <div className="h-48" ref={scannerChartRef} data-chart="scanner">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={scannerChartData} margin={{ left: -12, right: 12, bottom: 16 }}>
+                    <BarChart key={activeScan.id} data={delayedScanner.data} margin={{ left: -12, right: 12, bottom: 16 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
                       <XAxis
                         dataKey="name"
@@ -655,8 +716,22 @@ export default function App() {
                         textAnchor="end"
                       />
                       <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#64748B" }} />
-                      <Tooltip />
-                      <Bar dataKey="count" fill="#0F766E" radius={[4, 4, 0, 0]} barSize={24} isAnimationActive={false} />
+                      <Tooltip
+                        cursor={{ fill: "#F8FAFC" }}
+                        isAnimationActive={false}
+                        content={(props) => (
+                          <ChartTooltip
+                            active={props.active}
+                            payload={props.payload as unknown as ReadonlyArray<{ payload?: (typeof delayedScanner.data)[number] }>}
+                            coordinate={props.coordinate as { x?: number; y?: number } | undefined}
+                            total={delayedScanner.total}
+                            kind="scanner"
+                            anchor={scannerChartRef}
+                          />
+                        )}
+                      />
+                      <Bar dataKey="count" fill="#0F766E" radius={[4, 4, 0, 0]} barSize={24}
+                        isAnimationActive={animateResults} animationDuration={650} animationEasing="ease-out" />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -669,16 +744,18 @@ export default function App() {
                   </h3>
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {activeScan.summary.executive_summary ||
-                      "Summary will appear once all scanners finish."}
+                      (activeScan.status === "failed"
+                        ? "No summary is available because the scan failed."
+                        : "Generating summary when scanning completes…")}
                   </p>
                 </div>
-                {activeScan.recon && activeScan.recon.detected_stack.length > 0 && (
+                {(viewScan ?? activeScan).recon && (viewScan ?? activeScan).recon!.detected_stack.length > 0 && (
                   <div className="mt-4 pt-3 border-t border-slate-100">
                     <div className="text-[11px] font-medium text-slate-400 mb-1.5">
                       Detected Stack
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {activeScan.recon.detected_stack.map((st) => (
+                      {(viewScan ?? activeScan).recon!.detected_stack.map((st) => (
                         <span
                           key={st}
                           className="px-2 py-0.5 text-[11px] font-medium bg-slate-100 text-slate-700 rounded-md"
@@ -698,7 +775,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4 text-teal-700" />
                   <h3 className="text-sm font-semibold text-slate-900">
-                    Prioritized Findings ({filteredFindings.length})
+                    Prioritized Findings ({delayedFindings.length})
                   </h3>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -748,18 +825,22 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {filteredFindings.length === 0 ? (
+                    {delayedFindings.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-8 text-center text-slate-400">
-                          No findings match the current filter.
+                          {isLive && (viewScan?.findings.length ?? 0) === 0
+                            ? "Waiting for scanner findings…"
+                            : "No findings match the current filter."}
                         </td>
                       </tr>
                     ) : (
-                      filteredFindings.map((f) => (
+                      delayedFindings.map((f, index) => (
                         <tr
-                          key={f.id}
+                          key={activeScan.id + ":" + f.id}
+                          data-finding-id={f.id}
                           onClick={() => setSelectedFinding(f)}
-                          className="hover:bg-slate-50/90 cursor-pointer transition-colors"
+                          className={"hover:bg-slate-50/90 cursor-pointer transition-colors " + (animateResults ? "mantis-finding-enter" : "")}
+                          style={animateResults ? { animationDelay: Math.min(index, 10) * 30 + "ms" } : undefined}
                         >
                           <td className="py-2.5 px-4">
                             <span

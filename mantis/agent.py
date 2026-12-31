@@ -206,6 +206,36 @@ def run_assessment(
     temp_dirs: list[Path] = []
     all_findings: list[Finding] = []
     scanners_executed: list[str] = []
+    planned: list[str] = []
+
+    def publish_findings(scanner: str, added: list[Finding]) -> None:
+        """Publish the cumulative normalized results as soon as one scanner finishes."""
+        deduped = deduplicate_and_prioritize(all_findings)
+        counts = {s.value: 0 for s in Severity}
+        for finding in deduped:
+            counts[finding.severity.value] += 1
+        score, rating = compute_risk_score(deduped)
+        completed = [s for s in scanners_executed if s in planned]
+        emit(
+            EventType.RESULTS_UPDATE,
+            f"{scanner} results available ({len(deduped)} unique findings)",
+            "",
+            {
+                "scanner": scanner,
+                "new_raw_findings": len(added),
+                "findings": [f.model_dump(mode="json") for f in deduped],
+                "summary": {
+                    "risk_score": score,
+                    "risk_rating": rating,
+                    "total_findings": len(deduped),
+                    "severity_counts": counts,
+                    "scanners_executed": list(scanners_executed),
+                },
+                "completed_scanners": len(completed),
+                "planned_scanners": list(planned),
+            },
+        )
+
 
     try:
         # Phase 1: Target Classification & Recon
@@ -230,6 +260,7 @@ def run_assessment(
             recon, passive_findings = run_web_recon(target)
             all_findings.extend(passive_findings)
             scanners_executed.append("passive-recon")
+            publish_findings("passive-recon", passive_findings)
 
         record.recon = recon
         emit(
@@ -295,10 +326,17 @@ def run_assessment(
                 sess.exec_command("owasp-zap", zap_cmd, timeout=240)
                 scanners_executed.append("owasp-zap")
 
+                # Publish ZAP's normalized results before tearing down its container.
+                zap_report = zap_work / "zap-report.json"
+                zap_findings = (
+                    parse_zap_json(zap_report.read_text(errors="replace"), auth.target_normalized)
+                    if zap_report.exists() else []
+                )
+                all_findings.extend(zap_findings)
+                publish_findings("owasp-zap", zap_findings)
+
             report_file = zap_work / "zap-report.json"
             if report_file.exists():
-                zap_findings = parse_zap_json(report_file.read_text(errors="replace"), auth.target_normalized)
-                all_findings.extend(zap_findings)
                 emit(
                     EventType.AGENT_THOUGHT,
                     f"Agent parsed OWASP ZAP output ({len(zap_findings)} alerts)",
@@ -353,6 +391,7 @@ def run_assessment(
                 trivy_f = parse_trivy_json(trivy_out)
                 all_findings.extend(trivy_f)
                 scanners_executed.append("trivy")
+                publish_findings("trivy", trivy_f)
                 emit(EventType.AGENT_THOUGHT, f"Trivy completed ({len(trivy_f)} findings)", f"Trivy identified {len(trivy_f)} dependency/misconfiguration findings; cross-checking packages with Grype.", {"scanner": "trivy", "count": len(trivy_f)})
 
                 # 2. Grype (SCA cross-verification)
@@ -363,6 +402,7 @@ def run_assessment(
                 grype_f = parse_grype_json(grype_out)
                 all_findings.extend(grype_f)
                 scanners_executed.append("grype")
+                publish_findings("grype", grype_f)
                 emit(EventType.AGENT_THOUGHT, f"Grype completed ({len(grype_f)} findings)", f"Grype reported {len(grype_f)} package vulnerabilities; overlapping CVEs will be deduplicated.", {"scanner": "grype", "count": len(grype_f)})
 
                 # 3. Gitleaks (Secrets)
@@ -374,6 +414,7 @@ def run_assessment(
                 gl_f = parse_gitleaks_json(gl_out)
                 all_findings.extend(gl_f)
                 scanners_executed.append("gitleaks")
+                publish_findings("gitleaks", gl_f)
                 emit(EventType.AGENT_THOUGHT, f"Gitleaks completed ({len(gl_f)} findings)", f"Secret scanner detected {len(gl_f)} potential hardcoded credential(s) (values redacted).", {"scanner": "gitleaks", "count": len(gl_f)})
 
                 # 4. Semgrep (SAST)
@@ -384,10 +425,12 @@ def run_assessment(
                 sg_f = parse_semgrep_json(sg_out)
                 all_findings.extend(sg_f)
                 scanners_executed.append("semgrep")
+                publish_findings("semgrep", sg_f)
                 emit(EventType.AGENT_THOUGHT, f"Semgrep completed ({len(sg_f)} findings)", f"Static code analysis flagged {len(sg_f)} security anti-pattern(s).", {"scanner": "semgrep", "count": len(sg_f)})
 
                 # 5. Hadolint (Dockerfile linting)
                 if recon.has_dockerfile and recon.dockerfile_paths:
+                    hadolint_findings: list[Finding] = []
                     for df_rel in recon.dockerfile_paths[:3]:
                         _, hl_out = sess.exec_command(
                             "hadolint",
@@ -395,7 +438,9 @@ def run_assessment(
                         )
                         hl_f = parse_hadolint_json(hl_out, df_rel)
                         all_findings.extend(hl_f)
+                        hadolint_findings.extend(hl_f)
                     scanners_executed.append("hadolint")
+                    publish_findings("hadolint", hadolint_findings)
                     emit(EventType.AGENT_THOUGHT, "Hadolint completed", "Audited Dockerfile best practices and container hardening directives.", {"scanner": "hadolint"})
 
                 # 6. Dockle (CIS container image benchmark)
@@ -407,6 +452,7 @@ def run_assessment(
                     dk_f = parse_dockle_json(dk_out)
                     all_findings.extend(dk_f)
                     scanners_executed.append("dockle")
+                    publish_findings("dockle", dk_f)
                     emit(EventType.AGENT_THOUGHT, f"Dockle completed ({len(dk_f)} findings)", f"CIS container image benchmark flagged {len(dk_f)} hardening check(s).", {"scanner": "dockle", "count": len(dk_f)})
 
         # Remove temporary scan files before publishing the final summary.

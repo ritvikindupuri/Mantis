@@ -59,6 +59,7 @@ class EventType(str, Enum):
     COMMAND_OUTPUT = "command_output"
     COMMAND_COMPLETE = "command_complete"
     FINDING_DISCOVERED = "finding_discovered"
+    RESULTS_UPDATE = "results_update"
     SCAN_SUMMARY = "scan_summary"
     ERROR = "error"
 

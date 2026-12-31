@@ -48,3 +48,18 @@
     transition: none;
   }
 }
+
+@keyframes mantis-finding-enter {
+  from { opacity: 0; transform: translateY(-5px); background-color: #f0fdfa; }
+  to { opacity: 1; transform: translateY(0); background-color: transparent; }
+}
+
+.mantis-finding-enter {
+  animation: mantis-finding-enter 380ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mantis-finding-enter {
+    animation: none;
+  }
+}

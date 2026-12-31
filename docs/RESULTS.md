@@ -78,13 +78,50 @@ To verify that Mantis refuses active scanning against unconfirmed public targets
 
 ---
 
-## 4. Automated Test Suite Summary
+## 4. Live Dashboard Results & Chart Tooltips
+
+A browser recorded the dashboard during a real repository assessment and a real OWASP Juice Shop assessment on December 31, 2026. Times below are in America/Indianapolis (EST). Each scanner result was published over Server-Sent Events as soon as that scanner's output had been normalized and deduplicated.
+
+| Scanner completed | Result published | Cumulative unique findings |
+| :--- | :--- | :---: |
+| Trivy — 00:08:08.052 | 00:08:08.059 | 35 |
+| Grype — 00:08:19.749 | 00:08:19.752 | 35 |
+| Gitleaks — 00:08:20.322 | 00:08:20.324 | 36 |
+| Semgrep — 00:08:23.157 | 00:08:23.159 | 41 |
+| Hadolint — 00:08:23.298 | 00:08:23.300 | 42 |
+| Dockle — 00:08:23.603 | 00:08:23.605 | 48 |
+
+The browser displayed the first risk and severity counts at **00:08:08.341** and all 35 Trivy findings at **00:08:08.599**, while Grype was still running. At **00:08:20.902**, after Gitleaks finished, the table showed 36 findings. The scan completed its final summary at **00:08:25.419** with **48 findings** and a risk score of **100**, matching the final dashboard.
+
+<p align="center">
+  <img src="assets/dashboard-live-midscan.png" alt="Mantis dashboard displaying Trivy findings while Grype is running" width="960" />
+</p>
+
+<p align="center">
+  <em>Figure 4: Live repository assessment after 1 of 6 scanners completed, showing 35 Trivy findings while Grype runs and the executive summary remains pending.</em>
+</p>
+
+In the web assessment, three passive reconnaissance findings appeared at **00:08:31**, with a risk score that settled at **12**. OWASP ZAP completed at **00:09:16.731**, and its normalized results were published at **00:09:16.733**, before its container was removed. The final dashboard matched the saved scan: **10 findings** and a risk score of **26**. ZAP writes its report after completing its crawl, so those findings arrive when that scanner finishes rather than during the crawl itself.
+
+<p align="center">
+  <img src="assets/dashboard-chart-tooltip.png" alt="Mantis Findings by Scanner tooltip showing Trivy counts and severity breakdown" width="960" />
+</p>
+
+<p align="center">
+  <em>Figure 5: Findings by Scanner tooltip showing Trivy's 35 findings, 72.9% of the 48 unique findings, and its severity breakdown.</em>
+</p>
+
+**What this result shows and means:** Users can begin reviewing normalized, severity-sorted findings before the remaining scanners finish. Grype did not increase the unique count because its findings overlapped with earlier results. Scanner percentages are measured against all unique findings and can add up to more than 100% because a merged finding can be attributed to multiple scanners. Both final scans displayed the same totals as their saved records, and reopening the saved scans rendered those totals immediately without animation.
+
+---
+
+## 5. Automated Test Suite Summary
 
 All unit and API integration tests pass in an isolated Python virtual environment:
 
 ```text
 $ pytest -v
-24 passed in 1.56s
+37 passed in 1.83s
 ```
 
-Test coverage includes target classification, authorization gate rules, JSON parsing for all 7 scanners (including Gitleaks secret redaction and Trivy/Grype CVE deduplication), SQLite history CRUD and PDF artifact deletion, offline agent fallback reasoning, CLI commands, and FastAPI REST/PDF endpoints.
+Test coverage includes target classification, authorization gate rules, JSON parsing for all 7 scanners (including Gitleaks secret redaction and Trivy/Grype CVE deduplication), SQLite history CRUD and PDF artifact deletion, offline agent fallback reasoning, CLI commands, and FastAPI REST/PDF endpoints, and progressive SSE delivery of deduplicated results after each scanner.

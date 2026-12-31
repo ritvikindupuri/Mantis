@@ -124,7 +124,7 @@ def create_app(store: ScanStore | None = None) -> FastAPI:
                         yield {"event": ev.event_type.value, "data": ev.model_dump_json()}
                     yield {"event": "done", "data": json.dumps({"status": current.status.value if current else "deleted"})}
                     break
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.15)
 
         return EventSourceResponse(event_generator())
 
