@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+.mantis/
+*.db
+*.sqlite3
+*.env
+.env*
+!samples/vuln-webapp/.env.example

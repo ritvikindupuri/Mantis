@@ -1,0 +1,828 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  Box,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Cpu,
+  Download,
+  FileText,
+  Globe,
+  GitBranch,
+  Lock,
+  Search,
+  Shield,
+  ShieldCheck,
+  ShieldOff,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { MantisLogo } from "./components/MantisLogo";
+import { FindingDrawer } from "./components/FindingDrawer";
+import { Finding, ScanEvent, ScanRecord, Severity } from "./types";
+
+const SEV_COLORS: Record<Severity, string> = {
+  CRITICAL: "#DC2626",
+  HIGH: "#EA580C",
+  MEDIUM: "#D97706",
+  LOW: "#2563EB",
+  INFO: "#64748B",
+};
+
+const SEV_PILL: Record<Severity, string> = {
+  CRITICAL: "bg-red-50 text-red-700 border-red-200",
+  HIGH: "bg-orange-50 text-orange-700 border-orange-200",
+  MEDIUM: "bg-amber-50 text-amber-700 border-amber-200",
+  LOW: "bg-blue-50 text-blue-700 border-blue-200",
+  INFO: "bg-slate-100 text-slate-600 border-slate-200",
+};
+
+function formatTargetLabel(target: string): string {
+  if (target.length <= 36) return target;
+  const parts = target.split("/").filter(Boolean);
+  return parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : target.slice(-34);
+}
+
+function eventIcon(type: string) {
+  switch (type) {
+    case "agent_thought":
+    case "agent_plan":
+      return <Cpu className="w-4 h-4 text-teal-600 shrink-0" />;
+    case "container_lifecycle":
+      return <Box className="w-4 h-4 text-indigo-600 shrink-0" />;
+    case "auth_decision":
+      return <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />;
+    case "recon_result":
+      return <Search className="w-4 h-4 text-sky-600 shrink-0" />;
+    case "scan_summary":
+      return <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />;
+    case "error":
+      return <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />;
+    default:
+      return <Activity className="w-4 h-4 text-slate-400 shrink-0" />;
+  }
+}
+
+export default function App() {
+  const [scans, setScans] = useState<ScanRecord[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [activeScan, setActiveScan] = useState<ScanRecord | null>(null);
+  const [events, setEvents] = useState<ScanEvent[]>([]);
+  const [targetInput, setTargetInput] = useState("");
+  const [authorized, setAuthorized] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Filters & drawer
+  const [sevFilter, setSevFilter] = useState<string>("ALL");
+  const [scannerFilter, setScannerFilter] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
+
+  const sseRef = useRef<EventSource | null>(null);
+
+  async function fetchScans(selectFirstIfNone = false) {
+    const res = await fetch("/api/scans");
+    if (!res.ok) return;
+    const data: ScanRecord[] = await res.json();
+    setScans(data);
+    if (selectFirstIfNone && !selectedId && data.length > 0) {
+      const paramId = new URLSearchParams(window.location.search).get("scan");
+      const match = paramId && data.find((d) => d.id === paramId);
+      setSelectedId(match ? match.id : data[0].id);
+    }
+  }
+
+  async function fetchScanDetail(id: string) {
+    const [scanRes, evRes] = await Promise.all([
+      fetch(`/api/scans/${id}`),
+      fetch(`/api/scans/${id}/events`),
+    ]);
+    if (scanRes.ok) {
+      setActiveScan(await scanRes.json());
+    }
+    if (evRes.ok) {
+      setEvents(await evRes.json());
+    }
+  }
+
+  useEffect(() => {
+    fetchScans(true);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setActiveScan(null);
+      setEvents([]);
+      return;
+    }
+    fetchScanDetail(selectedId);
+
+    if (sseRef.current) {
+      sseRef.current.close();
+      sseRef.current = null;
+    }
+  }, [selectedId]);
+
+  // Attach SSE stream when active scan is running
+  useEffect(() => {
+    if (!activeScan || activeScan.status !== "running") return;
+    if (sseRef.current) {
+      sseRef.current.close();
+    }
+    const es = new EventSource(`/api/scans/${activeScan.id}/stream`);
+    sseRef.current = es;
+
+    const handleEvent = (e: MessageEvent) => {
+      try {
+        const parsed: ScanEvent = JSON.parse(e.data);
+        setEvents((prev) => {
+          if (parsed.id && prev.some((x) => x.id === parsed.id)) return prev;
+          return [...prev, parsed];
+        });
+      } catch {
+        // ignore parse errors
+      }
+    };
+
+    const eventTypes = [
+      "phase_change",
+      "recon_result",
+      "auth_decision",
+      "agent_thought",
+      "agent_plan",
+      "container_lifecycle",
+      "command_start",
+      "command_output",
+      "command_complete",
+      "scan_summary",
+      "error",
+    ];
+    eventTypes.forEach((et) => es.addEventListener(et, handleEvent));
+
+    es.addEventListener("done", () => {
+      es.close();
+      sseRef.current = null;
+      fetchScanDetail(activeScan.id);
+      fetchScans(false);
+    });
+
+    es.onerror = () => {
+      es.close();
+      sseRef.current = null;
+    };
+
+    return () => {
+      es.close();
+    };
+  }, [activeScan?.id, activeScan?.status]);
+
+  async function handleLaunch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!targetInput.trim()) return;
+    setLaunching(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/scans", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: targetInput.trim(), authorized }),
+      });
+      if (!res.ok) {
+        throw new Error(`Launch failed (${res.status})`);
+      }
+      const created: ScanRecord = await res.json();
+      setTargetInput("");
+      setScans((prev) => [created, ...prev]);
+      setSelectedId(created.id);
+      setActiveScan(created);
+      setEvents([]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to start scan");
+    } finally {
+      setLaunching(false);
+    }
+  }
+
+  async function handleDelete(id: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    const res = await fetch(`/api/scans/${id}`, { method: "DELETE" });
+    if (!res.ok) return;
+    const remaining = scans.filter((s) => s.id !== id);
+    setScans(remaining);
+    if (selectedId === id) {
+      setSelectedId(remaining.length > 0 ? remaining[0].id : null);
+    }
+  }
+
+  // Derived data for charts and split panes
+  const agentEvents = useMemo(
+    () =>
+      events.filter(
+        (ev) =>
+          !["command_start", "command_output", "command_complete"].includes(ev.event_type)
+      ),
+    [events]
+  );
+
+  const terminalEvents = useMemo(
+    () =>
+      events.filter((ev) =>
+        ["container_lifecycle", "command_start", "command_output", "command_complete"].includes(
+          ev.event_type
+        )
+      ),
+    [events]
+  );
+
+  const severityChartData = useMemo(() => {
+    const c = activeScan?.summary?.severity_counts;
+    if (!c) return [];
+    return (["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"] as Severity[]).map((sev) => ({
+      name: sev,
+      count: c[sev] ?? 0,
+      fill: SEV_COLORS[sev],
+    }));
+  }, [activeScan]);
+
+  const scannerChartData = useMemo(() => {
+    if (!activeScan) return [];
+    const counts: Record<string, number> = {};
+    for (const f of activeScan.findings) {
+      const scs = f.scanners?.length ? f.scanners : [f.scanner || "other"];
+      for (const sc of scs) {
+        counts[sc] = (counts[sc] || 0) + 1;
+      }
+    }
+    return Object.entries(counts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [activeScan]);
+
+  const availableScanners = useMemo(() => {
+    if (!activeScan) return [];
+    const set = new Set<string>();
+    activeScan.findings.forEach((f) =>
+      (f.scanners?.length ? f.scanners : [f.scanner]).forEach((s) => set.add(s))
+    );
+    return Array.from(set).sort();
+  }, [activeScan]);
+
+  const filteredFindings = useMemo(() => {
+    if (!activeScan) return [];
+    return activeScan.findings.filter((f) => {
+      if (sevFilter !== "ALL" && f.severity !== sevFilter) return false;
+      const scs = f.scanners?.length ? f.scanners : [f.scanner];
+      if (scannerFilter !== "ALL" && !scs.includes(scannerFilter)) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          f.title.toLowerCase().includes(q) ||
+          f.rule_id.toLowerCase().includes(q) ||
+          f.location.toLowerCase().includes(q) ||
+          f.category.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [activeScan, sevFilter, scannerFilter, searchQuery]);
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Left Sidebar: Brand & Scan History */}
+      <aside className="w-72 bg-white border-r border-slate-200 flex flex-col shrink-0">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3">
+          <MantisLogo className="w-9 h-9 shrink-0" />
+          <div>
+            <div className="text-lg font-bold tracking-tight text-slate-900 leading-none">
+              Mantis
+            </div>
+            <div className="text-[11px] font-medium text-slate-500 mt-0.5">
+              DevSecOps Orchestrator
+            </div>
+          </div>
+        </div>
+
+        <div className="px-4 pt-4 pb-2 flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Scan History ({scans.length})
+          </span>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-1">
+          {scans.length === 0 ? (
+            <div className="px-3 py-8 text-center text-xs text-slate-400">
+              No assessments yet. Enter a repository or web URL above to run your first scan.
+            </div>
+          ) : (
+            scans.map((s) => {
+              const isSelected = s.id === selectedId;
+              return (
+                <div
+                  key={s.id}
+                  onClick={() => setSelectedId(s.id)}
+                  className={`group flex items-start justify-between gap-2 px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${
+                    isSelected
+                      ? "bg-teal-50/80 border border-teal-200/80"
+                      : "hover:bg-slate-50 border border-transparent"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      {s.target_type === "web_application" ? (
+                        <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : (
+                        <GitBranch className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      )}
+                      <span className="text-xs font-semibold text-slate-800 truncate">
+                        {formatTargetLabel(s.target)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                      {s.status === "running" ? (
+                        <span className="inline-flex items-center gap-1 text-teal-700 font-medium">
+                          <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-pulse" />
+                          Running
+                        </span>
+                      ) : (
+                        <span
+                          className={`font-semibold ${
+                            s.summary.risk_rating === "CRITICAL"
+                              ? "text-red-600"
+                              : s.summary.risk_rating === "HIGH"
+                              ? "text-orange-600"
+                              : s.summary.risk_rating === "MEDIUM"
+                              ? "text-amber-600"
+                              : "text-emerald-600"
+                          }`}
+                        >
+                          {s.summary.risk_rating}
+                        </span>
+                      )}
+                      <span>&bull;</span>
+                      <span>{s.summary.total_findings} findings</span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={(e) => handleDelete(s.id, e)}
+                    title="Delete scan"
+                    className="opacity-0 group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Target Launch Bar */}
+        <header className="bg-white border-b border-slate-200 px-6 py-3.5">
+          <form onSubmit={handleLaunch} className="flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[260px]">
+              <input
+                type="text"
+                value={targetInput}
+                onChange={(e) => setTargetInput(e.target.value)}
+                placeholder="GitHub repository URL, local path, or web application URL..."
+                className="w-full pl-3.5 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 focus:bg-white transition-all"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none px-2 py-1.5 rounded-md hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={authorized}
+                onChange={(e) => setAuthorized(e.target.checked)}
+                className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+              />
+              <Lock className="w-3.5 h-3.5 text-slate-400" />
+              <span>I own or am authorized to scan this target</span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={launching || !targetInput.trim()}
+              className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors"
+            >
+              {launching ? "Starting..." : "Start Assessment"}
+            </button>
+          </form>
+          {errorMsg && <div className="mt-2 text-xs text-red-600">{errorMsg}</div>}
+        </header>
+
+        {/* Workspace Body */}
+        {!activeScan ? (
+          <div className="flex-1 flex items-center justify-center p-12 text-center">
+            <div className="max-w-md space-y-3">
+              <MantisLogo className="w-14 h-14 mx-auto" />
+              <h2 className="text-lg font-semibold text-slate-900">
+                Autonomous DevSecOps Assessment
+              </h2>
+              <p className="text-sm text-slate-500">
+                Submit an authorized repository or web application above to fingerprint the stack,
+                provision a disposable scanner container, and generate a prioritized security report.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <main className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+            {/* Scan Header Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h1 className="text-xl font-semibold text-slate-900 truncate max-w-2xl">
+                    {activeScan.target}
+                  </h1>
+                  {activeScan.target_type && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                      {activeScan.target_type === "web_application"
+                        ? "Web Application (DAST)"
+                        : "Container & Repo (SAST/SCA)"}
+                    </span>
+                  )}
+                  {activeScan.authorization && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium rounded-full border ${
+                        activeScan.authorization.allowed_active
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-amber-50 text-amber-700 border-amber-200"
+                      }`}
+                    >
+                      {activeScan.authorization.allowed_active ? (
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      ) : (
+                        <ShieldOff className="w-3.5 h-3.5" />
+                      )}
+                      {activeScan.authorization.mode.replace(/_/g, " ")}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 flex items-center gap-3 text-xs text-slate-500">
+                  <span className="font-mono">{activeScan.id}</span>
+                  <span>&bull;</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    {activeScan.duration_seconds ? `${activeScan.duration_seconds}s` : "In progress"}
+                  </span>
+                  {activeScan.summary.ai_provider && (
+                    <>
+                      <span>&bull;</span>
+                      <span>Engine: {activeScan.summary.ai_provider}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {activeScan.status === "completed" && (
+                  <a
+                    href={`/api/scans/${activeScan.id}/report.pdf`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download PDF Report
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {/* Sleek Horizontal KPI Strip */}
+            <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 sm:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+              <div className="px-4 py-3.5">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                  Risk Score
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-bold text-slate-900">
+                    {activeScan.summary.risk_score}
+                  </span>
+                  <span className="text-xs text-slate-400">/ 100</span>
+                </div>
+              </div>
+              {(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as Severity[]).map((sev) => (
+                <div key={sev} className="px-4 py-3.5">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                    {sev}
+                  </div>
+                  <div
+                    className="mt-1 text-2xl font-bold"
+                    style={{ color: SEV_COLORS[sev] }}
+                  >
+                    {activeScan.summary.severity_counts?.[sev] ?? 0}
+                  </div>
+                </div>
+              ))}
+              <div className="px-4 py-3.5">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                  Scanners Run
+                </div>
+                <div className="mt-1 text-2xl font-bold text-slate-900">
+                  {activeScan.summary.scanners_executed?.length ?? 0}
+                </div>
+              </div>
+            </div>
+
+            {/* Split Live Execution View: Agent Reasoning + Ephemeral Container Terminal */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left: Agent Reasoning & Lifecycle */}
+              <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl flex flex-col max-h-[370px]">
+                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                    <Cpu className="w-4 h-4 text-teal-600" />
+                    Agent Reasoning &amp; Pipeline Stream
+                  </div>
+                  <span className="text-[11px] text-slate-400">{agentEvents.length} events</span>
+                </div>
+                <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+                  {agentEvents.length === 0 ? (
+                    <div className="text-xs text-slate-400 py-8 text-center">
+                      Waiting for agent events...
+                    </div>
+                  ) : (
+                    agentEvents.map((ev, idx) => (
+                      <div key={ev.id ?? idx} className="flex items-start gap-2.5">
+                        <div className="mt-0.5">{eventIcon(ev.event_type)}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-800">
+                              {ev.title}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                              {ev.timestamp.slice(11, 19)}
+                            </span>
+                          </div>
+                          {ev.detail && (
+                            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                              {ev.detail}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Ephemeral Container Console */}
+              <div className="lg:col-span-6 bg-slate-950 text-slate-100 rounded-xl border border-slate-800 flex flex-col max-h-[370px]">
+                <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                    <Terminal className="w-4 h-4 text-teal-400" />
+                    Ephemeral Container Execution
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    {activeScan.target_type === "web_application"
+                      ? "mantis-toolkit-web"
+                      : "mantis-toolkit-repo"}
+                  </span>
+                </div>
+                <div className="flex-1 overflow-y-auto px-4 py-3 font-mono text-[11.5px] space-y-2.5">
+                  {terminalEvents.length === 0 ? (
+                    <div className="text-slate-500 py-8 text-center">
+                      {activeScan.authorization && !activeScan.authorization.allowed_active
+                        ? "Passive-recon-only mode: no active container provisioned."
+                        : "Waiting for container provisioning..."}
+                    </div>
+                  ) : (
+                    terminalEvents.map((ev, idx) => (
+                      <div key={ev.id ?? idx} className="leading-relaxed">
+                        {ev.event_type === "command_start" ? (
+                          <div className="text-teal-300">
+                            <span className="text-slate-500">$ </span>
+                            {ev.detail}
+                          </div>
+                        ) : ev.event_type === "container_lifecycle" ? (
+                          <div className="text-indigo-300">
+                            [docker] {ev.title}
+                          </div>
+                        ) : ev.event_type === "command_complete" ? (
+                          <div className="text-emerald-400">
+                            &rarr; {ev.title}
+                          </div>
+                        ) : (
+                          <pre className="text-slate-400 text-[10.5px] pl-3 border-l border-slate-800 whitespace-pre-wrap break-all max-h-24 overflow-hidden">
+                            {ev.detail}
+                          </pre>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Charts & Recon Stack Row */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
+                  Severity Distribution
+                </h3>
+                <div className="h-48">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={severityChartData} layout="vertical" margin={{ left: 6, right: 16 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" horizontal={false} />
+                      <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "#64748B" }} />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={68}
+                        tick={{ fontSize: 11, fill: "#334155", fontWeight: 600 }}
+                      />
+                      <Tooltip />
+                      <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false}>
+                        {severityChartData.map((entry, idx) => (
+                          <Cell key={idx} fill={entry.fill} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
+                  Findings by Scanner
+                </h3>
+                <div className="h-48">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={scannerChartData} margin={{ left: -12, right: 12, bottom: 16 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                      <XAxis
+                        dataKey="name"
+                        tick={{ fontSize: 10.5, fill: "#334155" }}
+                        interval={0}
+                        angle={-15}
+                        textAnchor="end"
+                      />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#64748B" }} />
+                      <Tooltip />
+                      <Bar dataKey="count" fill="#0F766E" radius={[4, 4, 0, 0]} barSize={24} isAnimationActive={false} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2.5 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5" /> Executive Summary
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {activeScan.summary.executive_summary ||
+                      "Summary will appear once all scanners finish."}
+                  </p>
+                </div>
+                {activeScan.recon && activeScan.recon.detected_stack.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-slate-100">
+                    <div className="text-[11px] font-medium text-slate-400 mb-1.5">
+                      Detected Stack
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeScan.recon.detected_stack.map((st) => (
+                        <span
+                          key={st}
+                          className="px-2 py-0.5 text-[11px] font-medium bg-slate-100 text-slate-700 rounded-md"
+                        >
+                          {st}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Interactive Findings Table */}
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-teal-700" />
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Prioritized Findings ({filteredFindings.length})
+                  </h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter findings..."
+                    className="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:border-teal-500"
+                  />
+                  <select
+                    value={sevFilter}
+                    onChange={(e) => setSevFilter(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md"
+                  >
+                    <option value="ALL">All Severities</option>
+                    <option value="CRITICAL">Critical</option>
+                    <option value="HIGH">High</option>
+                    <option value="MEDIUM">Medium</option>
+                    <option value="LOW">Low</option>
+                    <option value="INFO">Info</option>
+                  </select>
+                  <select
+                    value={scannerFilter}
+                    onChange={(e) => setScannerFilter(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md"
+                  >
+                    <option value="ALL">All Scanners</option>
+                    {availableScanners.map((sc) => (
+                      <option key={sc} value={sc}>
+                        {sc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <th className="py-2.5 px-4 w-28">Severity</th>
+                      <th className="py-2.5 px-4">Finding</th>
+                      <th className="py-2.5 px-4 w-44">Scanner</th>
+                      <th className="py-2.5 px-4 w-64">Location</th>
+                      <th className="py-2.5 px-3 w-8"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {filteredFindings.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          No findings match the current filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredFindings.map((f) => (
+                        <tr
+                          key={f.id}
+                          onClick={() => setSelectedFinding(f)}
+                          className="hover:bg-slate-50/90 cursor-pointer transition-colors"
+                        >
+                          <td className="py-2.5 px-4">
+                            <span
+                              className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full border ${SEV_PILL[f.severity]}`}
+                            >
+                              {f.severity}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">{f.title}</div>
+                            <div className="font-mono text-[11px] text-slate-400 mt-0.5">
+                              {f.rule_id} &bull; {f.category}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="flex flex-wrap gap-1">
+                              {(f.scanners?.length ? f.scanners : [f.scanner]).map((sc) => (
+                                <span
+                                  key={sc}
+                                  className="font-mono text-[11px] px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded border border-slate-200"
+                                >
+                                  {sc}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600 truncate max-w-[260px]">
+                            {f.location}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-400">
+                            <ChevronRight className="w-4 h-4" />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </main>
+        )}
+      </div>
+
+      {/* Click-to-open Finding Detail Drawer */}
+      <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
+    </div>
+  );
+}

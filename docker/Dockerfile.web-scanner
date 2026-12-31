@@ -1,0 +1,6 @@
+FROM ghcr.io/zaproxy/zaproxy:stable
+
+USER root
+RUN mkdir -p /zap/wrk /tmp/mantis && chmod 777 /zap/wrk /tmp/mantis
+USER zap
+WORKDIR /zap/wrk

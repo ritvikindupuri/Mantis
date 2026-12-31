@@ -1,0 +1,148 @@
+<p align="center">
+  <img src="docs/assets/logo.png" alt="Mantis logo" width="110" />
+</p>
+
+<h1 align="center">Mantis</h1>
+
+<p align="center">
+  <strong>Autonomous DevSecOps security-assessment orchestrator: fingerprint web apps and repositories, enforce authorization gating, run mainstream scanners inside ephemeral Docker containers, and stream live agent findings to a dashboard and PDF report</strong>
+</p>
+
+<p align="center">
+  <a href="#overview">Overview</a> &bull;
+  <a href="#key-features">Key Features</a> &bull;
+  <a href="#system-architecture">System Architecture</a> &bull;
+  <a href="#tech-stack">Tech Stack</a> &bull;
+  <a href="#setup-instructions">Setup Instructions</a> &bull;
+  <a href="#usage-guide">Usage Guide</a> &bull;
+  <a href="#benchmarks--audit-results">Benchmarks &amp; Audit Results</a> &bull;
+  <a href="#known-limits">Known Limits</a> &bull;
+  <a href="docs/RESULTS.md">Full Results</a>
+</p>
+
+---
+
+> **Authorized Use Only:** Mantis is a defensive DevSecOps assessment platform built for continuous security testing of repositories and web applications you own or have explicit written authorization to assess, as well as local deliberately-vulnerable practice labs (such as OWASP Juice Shop and DVWA). Unconfirmed public URLs and third-party repositories are automatically restricted by the authorization gate to non-intrusive passive reconnaissance only.
+
+## Overview
+
+Application security teams run separate static, dependency, secret, container, and dynamic web scanners across CI/CD pipelines, often stitching outputs together manually and maintaining heavy scanner dependencies on developer machines or build hosts.
+
+**Mantis** unifies that DevSecOps workflow into a single autonomous assessment platform. Given a GitHub repository, local project directory, or authorized web application URL, Mantis performs non-intrusive reconnaissance to fingerprint the tech stack, verifies target ownership through a built-in authorization gate, and provisions an isolated, disposable Docker container preloaded with the right industry-standard scanner suite. For repositories and containers, Mantis orchestrates **Trivy**, **Grype**, **Gitleaks**, **Semgrep**, **Hadolint**, and **Dockle**. For web applications, Mantis orchestrates **OWASP ZAP** in headless CI baseline mode alongside security-header and TLS checks. A built-in AI agent (powered by Google Gemini with a deterministic offline fallback) plans the scan sequence, interprets tool output, deduplicates overlapping CVEs across scanners, streams its reasoning and container commands live to a web dashboard, and generates a formatted PDF assessment report.
+
+## Key Features
+
+- **Automated Reconnaissance & Target Classification:** Fingerprints web applications (HTTP headers, framework signatures, security-header posture, TLS configuration, and `robots.txt`) and source repositories (languages, frameworks, package manifests, and Dockerfiles) to route each target to the appropriate DevSecOps toolkit.
+- **Built-In Authorization Gate:** Enforces ownership checks before any active scanner runs—allowing full scanning for local lab targets, operator-owned repositories, and explicitly confirmed URLs while restricting unconfirmed public targets to passive reconnaissance only.
+- **Ephemeral Docker Scanner Isolation:** Provisions a fresh throwaway container per assessment, mounts repositories read-only, runs the selected scanner suite inside the container without requiring scanners installed on the host, and destroys the container immediately after completion.
+- **Full DevSecOps Scanner Orchestration:** Runs OWASP ZAP headless baseline DAST for web applications and Trivy, Grype, Gitleaks, Semgrep, Hadolint, and Dockle (CIS container benchmark) for repositories and Dockerfiles.
+- **Cross-Scanner Deduplication & Prioritization:** Normalizes heterogeneous scanner JSON outputs into a single schema, reconciles overlapping vulnerability advisories across scanners (such as Trivy CVE IDs and Grype GHSA advisories) with multi-scanner provenance, and prioritizes findings by severity.
+- **Live Agent Reasoning & Execution Telemetry:** Streams agent planning decisions, authorization outcomes, container lifecycle events, and live scanner command execution over Server-Sent Events (SSE) with full SQLite scan history and deletion.
+- **Executive PDF Reporting:** Generates downloadable PDF reports containing risk scores, severity and scanner charts, stack fingerprints, deduplicated findings with actionable remediation guidance, and a container execution audit trail.
+
+## System Architecture
+
+<p align="center">
+  <img src="docs/assets/architecture.png" alt="Mantis System Architecture" width="960" />
+</p>
+
+<p align="center">
+  <em>Figure 1: Mantis end-to-end architecture showing target reconnaissance, authorization gating, Gemini agent planning, ephemeral Docker scanner isolation, live SSE streaming, and PDF reporting.</em>
+</p>
+
+1. **Target Ingestion:** The operator submits a web application URL, GitHub repository URL, or local repository path via the CLI or web dashboard.
+2. **Authorization Gate:** Mantis evaluates whether the target is a local lab practice app, an operator-owned repository, or an explicitly confirmed URL; unconfirmed public targets are restricted to passive reconnaissance only.
+3. **Reconnaissance & Classification:** The orchestration engine fingerprints the target stack (frameworks, HTTP headers, manifests, Dockerfiles) and publishes structured lifecycle events over SSE.
+4. **Agent Planning & Correlation:** The Gemini agent loop (with deterministic offline fallback) selects the ordered scanner sequence, interprets tool output, merges overlapping CVEs across scanners, and writes the executive summary.
+5. **Ephemeral Docker Execution:** The container provisioner spawns an isolated disposable runner (`mantis-toolkit-web` for OWASP ZAP or `mantis-toolkit-repo` for Trivy, Grype, Gitleaks, Semgrep, Hadolint, and Dockle), executes each scanner, and destroys the container upon completion.
+6. **Persistence:** Normalized findings, event streams, and scan metadata are stored in SQLite with full history listing and deletion.
+7. **Operator Delivery:** Results stream in real time to the React dashboard and export as a chart-backed PDF report.
+
+## Tech Stack
+
+- **Orchestrator & API:** Python 3.11+, FastAPI, Uvicorn, Pydantic, Click, HTTPX, Server-Sent Events (SSE)
+- **AI Agent Engine:** Google Gemini (`gemini-2.5-flash` via `GEMINI_API_KEY`) with deterministic offline fallback
+- **Ephemeral Scanner Toolkits:** Docker, OWASP ZAP 2.17, Trivy 0.77, Grype 0.86, Gitleaks 8.22, Semgrep 1.102, Hadolint 2.12, Dockle 0.4.15
+- **Dashboard & Persistence:** React, TypeScript, Tailwind CSS, Recharts, Lucide Icons, SQLite
+- **Reporting & Testing:** ReportLab, Matplotlib, Pytest
+
+## Setup Instructions
+
+### Prerequisites
+
+- Python 3.11+
+- Docker Engine running locally
+- Node.js 20+ (only needed if rebuilding the frontend bundle)
+- Optional: `GEMINI_API_KEY` environment variable for Gemini-backed agent reasoning (Mantis automatically falls back to deterministic offline reasoning when unset)
+
+### Install Mantis
+
+```bash
+git clone https://github.com/ritvikindupuri/Mantis.git
+cd Mantis
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+### Pre-Build Ephemeral Scanner Images
+
+```bash
+mantis build-images
+```
+
+This builds both disposable runner images locally:
+- `mantis-toolkit-repo:latest` (Trivy, Grype, Gitleaks, Semgrep, Hadolint, Dockle)
+- `mantis-toolkit-web:latest` (OWASP ZAP headless baseline runner)
+
+## Usage Guide
+
+### Launch the Live Dashboard
+
+```bash
+mantis serve --host 127.0.0.1 --port 8765
+```
+
+Open `http://127.0.0.1:8765` in your browser to launch scans, monitor live agent reasoning and ephemeral container commands, browse or delete past scans, inspect individual findings, and download PDF reports.
+
+### Run Assessments from the CLI
+
+```bash
+# Assess a local repository or container project
+mantis scan ./samples/vuln-webapp
+
+# Assess a local OWASP Juice Shop lab container
+docker run -d --name juice-shop -p 127.0.0.1:3009:3000 bkimminich/juice-shop:latest
+mantis scan http://127.0.0.1:3009
+
+# Assess an authorized public web app you own
+mantis scan https://staging.your-domain.example --authorized
+
+# Unconfirmed public URL (automatically restricted to passive recon only)
+mantis scan https://example.com
+
+# Manage scan history and export PDF reports
+mantis history
+mantis report <scan-id> -o assessment.pdf
+mantis delete <scan-id>
+```
+
+## Benchmarks & Audit Results
+
+Mantis was validated end to end against three real targets: a local intentionally-vulnerable Flask/Docker repository, a live local OWASP Juice Shop container, and an unconfirmed public URL to verify authorization gating.
+
+| Target | Classification | Auth Gate Mode | Scanners Executed | Raw Findings | Deduplicated Findings | Risk Score |
+| :--- | :--- | :--- | :--- | :---: | :---: | :---: |
+| `samples/vuln-webapp` | Container & Repo | `owned_repository` | Trivy, Grype, Gitleaks, Semgrep, Hadolint, Dockle | 76 | **48** (28 CVEs merged) | 100 / 100 (CRITICAL) |
+| OWASP Juice Shop (`127.0.0.1:3009`) | Web Application | `lab_practice_target` | OWASP ZAP, Passive Recon | 11 | **10** (7 ZAP + 3 Header) | 26 / 100 (MEDIUM) |
+| `https://example.com` (no flag) | Web Application | `passive_recon_only` | Passive Recon only (ZAP skipped) | 6 | **6** | 21 / 100 (MEDIUM) |
+
+Automated test suite: **24 / 24 pytest tests passing**. See [Full Results (docs/RESULTS.md)](docs/RESULTS.md) for detailed scanner breakdowns, deduplication analysis, and dashboard screenshots.
+
+## Known Limits
+
+- **Supported Target Types (v1):** Mantis v1 supports **web applications** and **container/source repositories**. Cloud account posture (AWS/GCP/Azure) and network-layer scanning are planned for v2 and are not implemented in v1.
+- **OWASP ZAP Baseline Scope:** Web DAST uses OWASP ZAP CI-safe baseline/automation mode (spidering + passive checks + safe non-destructive checks) rather than authenticated multi-step fuzzing or destructive exploitation.
+- **Host Docker Daemon Requirement:** Ephemeral runner containers require a reachable Docker daemon (`DOCKER_HOST` or `/var/run/docker.sock`).
+- **Offline Fallback Reasoning:** When `GEMINI_API_KEY` is not set, Mantis uses deterministic rule-based summaries and planning explanations instead of LLM-generated prose.

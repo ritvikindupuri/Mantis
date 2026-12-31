@@ -1,0 +1,165 @@
+"""Data models for Mantis scans, recon, authorization, events, and findings."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+from pydantic import BaseModel, Field
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class TargetType(str, Enum):
+    WEB_APPLICATION = "web_application"
+    CONTAINER_REPO = "container_repo"
+
+
+class AuthorizationMode(str, Enum):
+    LAB_PRACTICE_TARGET = "lab_practice_target"
+    OWNED_REPOSITORY = "owned_repository"
+    EXPLICIT_OWNER_CONFIRMATION = "explicit_owner_confirmation"
+    PASSIVE_RECON_ONLY = "passive_recon_only"
+
+
+class Severity(str, Enum):
+    CRITICAL = "CRITICAL"
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    INFO = "INFO"
+
+
+SEVERITY_ORDER: dict[Severity, int] = {
+    Severity.CRITICAL: 0,
+    Severity.HIGH: 1,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 3,
+    Severity.INFO: 4,
+}
+
+
+class ScanStatus(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class EventType(str, Enum):
+    PHASE_CHANGE = "phase_change"
+    RECON_RESULT = "recon_result"
+    AUTH_DECISION = "auth_decision"
+    AGENT_THOUGHT = "agent_thought"
+    AGENT_PLAN = "agent_plan"
+    CONTAINER_LIFECYCLE = "container_lifecycle"
+    COMMAND_START = "command_start"
+    COMMAND_OUTPUT = "command_output"
+    COMMAND_COMPLETE = "command_complete"
+    FINDING_DISCOVERED = "finding_discovered"
+    SCAN_SUMMARY = "scan_summary"
+    ERROR = "error"
+
+
+class AuthorizationDecision(BaseModel):
+    allowed_active: bool
+    mode: AuthorizationMode
+    reason: str
+    target_normalized: str
+
+
+class ReconProfile(BaseModel):
+    target: str
+    target_type: TargetType
+    detected_stack: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+    frameworks: list[str] = Field(default_factory=list)
+    manifests: list[str] = Field(default_factory=list)
+    has_dockerfile: bool = False
+    dockerfile_paths: list[str] = Field(default_factory=list)
+    has_compose: bool = False
+    has_git: bool = False
+    http_status: int | None = None
+    server_header: str | None = None
+    security_headers: dict[str, str | None] = Field(default_factory=dict)
+    missing_security_headers: list[str] = Field(default_factory=list)
+    robots_txt_present: bool = False
+    tls_enabled: bool = False
+    practice_app_signature: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class Finding(BaseModel):
+    id: str
+    scanner: str
+    scanners: list[str] = Field(default_factory=list)
+    rule_id: str
+    title: str
+    severity: Severity
+    category: str
+    description: str
+    location: str
+    cve_or_cwe: str | None = None
+    remediation: str = ""
+    evidence: str = ""
+
+
+class ScanEvent(BaseModel):
+    id: int | None = None
+    scan_id: str
+    timestamp: str = Field(default_factory=utc_now_iso)
+    event_type: EventType
+    title: str
+    detail: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScannerStep(BaseModel):
+    scanner: str
+    rationale: str
+    command: str
+    container_image: str
+
+
+class ScanRequest(BaseModel):
+    target: str = Field(..., min_length=1, description="GitHub repo URL, local directory path, or web application URL")
+    authorized: bool = Field(
+        default=False,
+        description="Explicit confirmation that the operator owns or is authorized to assess this target",
+    )
+    owner_github: str | None = Field(
+        default=None,
+        description="Optional GitHub username override for owned-repository authorization",
+    )
+
+
+class ScanSummary(BaseModel):
+    risk_rating: str = "LOW"
+    risk_score: int = 0
+    total_findings: int = 0
+    severity_counts: dict[str, int] = Field(
+        default_factory=lambda: {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+    )
+    scanners_executed: list[str] = Field(default_factory=list)
+    executive_summary: str = ""
+    top_priorities: list[str] = Field(default_factory=list)
+    ai_provider: str = "deterministic-fallback"
+
+
+class ScanRecord(BaseModel):
+    id: str
+    target: str
+    target_type: TargetType | None = None
+    status: ScanStatus = ScanStatus.QUEUED
+    created_at: str = Field(default_factory=utc_now_iso)
+    started_at: str | None = None
+    completed_at: str | None = None
+    duration_seconds: float | None = None
+    authorization: AuthorizationDecision | None = None
+    recon: ReconProfile | None = None
+    summary: ScanSummary = Field(default_factory=ScanSummary)
+    findings: list[Finding] = Field(default_factory=list)
+    pdf_path: str | None = None
+    error_message: str | None = None

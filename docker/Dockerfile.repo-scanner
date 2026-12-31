@@ -1,0 +1,56 @@
+FROM python:3.12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git jq tar gzip xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# 1. Trivy (SCA + IaC/Dockerfile misconfiguration)
+RUN set -eux; \
+    ARCH=$(dpkg --print-architecture); \
+    TRIVY_ARCH=$([ "$ARCH" = "arm64" ] && echo "ARM64" || echo "64bit"); \
+    TRIVY_VER="0.77.0"; \
+    curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VER}/trivy_${TRIVY_VER}_Linux-${TRIVY_ARCH}.tar.gz" \
+      | tar -xz -C /usr/local/bin trivy; \
+    chmod +x /usr/local/bin/trivy
+
+# 2. Grype (vulnerability scanner for packages/filesystems)
+RUN set -eux; \
+    ARCH=$(dpkg --print-architecture); \
+    GRYPE_VER="0.86.1"; \
+    curl -fsSL "https://github.com/anchore/grype/releases/download/v${GRYPE_VER}/grype_${GRYPE_VER}_linux_${ARCH}.tar.gz" \
+      | tar -xz -C /usr/local/bin grype; \
+    chmod +x /usr/local/bin/grype
+
+# 3. Gitleaks (secret detection)
+RUN set -eux; \
+    ARCH=$(dpkg --print-architecture); \
+    GL_ARCH=$([ "$ARCH" = "arm64" ] && echo "arm64" || echo "x64"); \
+    GL_VER="8.22.1"; \
+    curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GL_VER}/gitleaks_${GL_VER}_linux_${GL_ARCH}.tar.gz" \
+      | tar -xz -C /usr/local/bin gitleaks; \
+    chmod +x /usr/local/bin/gitleaks
+
+# 4. Hadolint (Dockerfile linter)
+RUN set -eux; \
+    ARCH=$(dpkg --print-architecture); \
+    HL_ARCH=$([ "$ARCH" = "arm64" ] && echo "arm64" || echo "x86_64"); \
+    HL_VER="2.12.0"; \
+    curl -fsSL -o /usr/local/bin/hadolint "https://github.com/hadolint/hadolint/releases/download/v${HL_VER}/hadolint-Linux-${HL_ARCH}"; \
+    chmod +x /usr/local/bin/hadolint
+
+# 5. Dockle (container image & CIS benchmark linter)
+RUN set -eux; \
+    ARCH=$(dpkg --print-architecture); \
+    DK_ARCH=$([ "$ARCH" = "arm64" ] && echo "ARM64" || echo "64bit"); \
+    DK_VER="0.4.15"; \
+    curl -fsSL "https://github.com/goodwithtech/dockle/releases/download/v${DK_VER}/dockle_${DK_VER}_Linux-${DK_ARCH}.tar.gz" \
+      | tar -xz -C /usr/local/bin dockle; \
+    chmod +x /usr/local/bin/dockle
+
+# 6. Semgrep (SAST static analysis)
+RUN pip install --no-cache-dir "setuptools<81" semgrep==1.102.0
+
+WORKDIR /work
+ENTRYPOINT ["/bin/sh", "-c"]
+CMD ["sleep infinity"]
