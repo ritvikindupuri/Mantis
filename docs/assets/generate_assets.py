@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import base64
+import subprocess
 from pathlib import Path
 import cairosvg
 
-OUT_DIR = Path("/workspace/mantis/docs/assets")
+OUT_DIR = Path(__file__).resolve().parent
 ICON_DIR = Path("/tmp/mantis-icons")
 FONT = "DejaVu Sans"
 
@@ -71,21 +72,21 @@ def boundary(x: int, y: int, w: int, h: int, label: str, stroke: str = "#94A3B8"
 
 def card(x: int, y: int, w: int, h: int, icon_name: str, title: str, subtitle: str, border: str = "#CBD5E1", step: str | None = None) -> str:
     cx = x + w / 2
-    uri = load_icon_uri(icon_name, 76)
+    uri = load_icon_uri(icon_name, 104)
     step_svg = ""
     if step:
         step_svg = (
-            f'<circle cx="{x + 18}" cy="{y + 18}" r="11" fill="#0F766E"/>'
-            f'<text x="{x + 18}" y="{y + 22}" text-anchor="middle" font-family="{FONT}" font-size="11" font-weight="bold" fill="#FFFFFF">{esc(step)}</text>'
+            f'<circle cx="{x + 21}" cy="{y + 21}" r="12" fill="#0F766E"/>'
+            f'<text x="{x + 21}" y="{y + 25.5}" text-anchor="middle" font-family="{FONT}" font-size="12" font-weight="bold" fill="#FFFFFF">{esc(step)}</text>'
         )
     return (
         f'<g filter="url(#shadow)">'
         f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" fill="#FFFFFF" stroke="{border}" stroke-width="1.5"/>'
         f'</g>'
         f'{step_svg}'
-        f'<image x="{cx - 23}" y="{y + 16}" width="46" height="46" href="{uri}"/>'
-        f'<text x="{cx}" y="{y + 82}" text-anchor="middle" font-family="{FONT}" font-size="14.5" font-weight="bold" fill="#0F172A">{esc(title)}</text>'
-        f'<text x="{cx}" y="{y + 102}" text-anchor="middle" font-family="{FONT}" font-size="11.5" fill="#475569">{esc(subtitle)}</text>'
+        f'<image x="{cx - 26}" y="{y + 18}" width="52" height="52" href="{uri}"/>'
+        f'<text x="{cx}" y="{y + 98}" text-anchor="middle" font-family="{FONT}" font-size="17" font-weight="bold" fill="#0F172A">{esc(title)}</text>'
+        f'<text x="{cx}" y="{y + 122}" text-anchor="middle" font-family="{FONT}" font-size="13" fill="#475569">{esc(subtitle)}</text>'
     )
 
 
@@ -120,7 +121,7 @@ def poly_arrow(points: list[tuple[float, float]], label: str = "", lx: float = 0
 
 
 def build_architecture_svg() -> str:
-    W, H = 1780, 1010
+    W, H = 2220, 1418
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
         '<defs>'
@@ -132,90 +133,131 @@ def build_architecture_svg() -> str:
         '</marker>'
         '</defs>',
         f'<rect width="{W}" height="{H}" fill="#FFFFFF"/>',
-        f'<text x="44" y="46" font-family="{FONT}" font-size="24" font-weight="bold" fill="#0F172A">Mantis System Architecture</text>',
-        f'<text x="44" y="70" font-family="{FONT}" font-size="13.5" fill="#475569">Autonomous DevSecOps assessment pipeline with authorization gating, ephemeral Docker toolkits, and live SSE streaming</text>',
+        f'<text x="72" y="46" font-family="{FONT}" font-size="28" font-weight="bold" fill="#0F172A">Mantis System Architecture</text>',
+        f'<text x="72" y="73" font-family="{FONT}" font-size="15" fill="#475569">Autonomous DevSecOps assessment pipeline with authorization gating, ephemeral Docker toolkits, and live SSE streaming</text>',
     ]
 
-    def line(points: list[tuple[float, float]], head: bool = True) -> str:
-        pts = " ".join(f"{x},{y}" for x, y in points)
-        marker = ' marker-end="url(#arr)"' if head else ""
-        return f'<polyline points="{pts}" fill="none" stroke="#475569" stroke-width="2" stroke-linejoin="round"{marker}/>'
+    flows: list[tuple[list[tuple[float, float]], bool]] = []
+    labels: list[tuple[float, float, float, str]] = []
+    try:
+        from PIL import ImageFont
+        font_path = subprocess.check_output(["fc-match", "-f", "%{file}", f"{FONT}:bold"], text=True).strip()
+        label_font = ImageFont.truetype(font_path, 130)
+    except Exception:
+        label_font = None
 
-    def pill(lx: float, ly: float, label: str) -> str:
-        pw = len(label) * 6.8 + 18
-        return (
-            f'<rect x="{lx - pw/2}" y="{ly - 11}" width="{pw}" height="20" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>'
-            f'<text x="{lx}" y="{ly + 3}" text-anchor="middle" font-family="{FONT}" font-size="10.5" font-weight="bold" fill="#334155">{esc(label)}</text>'
-        )
+    def line(points: list[tuple[float, float]], head: bool = True) -> None:
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            assert x1 == x2 or y1 == y2, points
+        flows.append((points, head))
 
-    # Boundaries (top 140, bottom 880)
-    parts.append(boundary(36, 140, 470, 740, "1. Target Surface", stroke="#0284C7", fill="#F0F9FF"))
-    parts.append(boundary(576, 140, 420, 740, "2. Mantis Orchestration Core", stroke="#0F766E", fill="#F0FDFA"))
-    parts.append(boundary(1066, 140, 380, 740, "3. Ephemeral Docker Boundary", stroke="#2563EB", fill="#EFF6FF", dashed=True))
-    parts.append(boundary(1516, 140, 228, 740, "4. Operator Delivery", stroke="#475569", fill="#F8FAFC"))
+    def pill(lx: float, ly: float, label: str) -> None:
+        width = label_font.getlength(label) / 10 if label_font is not None else len(label) * 8.5
+        labels.append((lx, ly, round(width + 26), label))
 
-    # 1. Target Surface: two targets merge into one Authorization Gate
-    parts.append(card(60, 200, 190, 120, "target", "Web Application", "Local lab or owned URL", border="#7DD3FC", step="1"))
-    parts.append(card(60, 560, 190, 120, "github", "Git Repository", "Owned repo or Dockerfile", border="#7DD3FC", step="1"))
-    parts.append(card(300, 380, 186, 120, "gate", "Authorization Gate", "Enforces ownership policy", border="#34D399", step="2"))
+    # Top row: Target Surface -> Orchestration Core
+    parts.append(boundary(72, 140, 740, 514, "1. Target Surface", stroke="#0284C7", fill="#F0F9FF"))
+    parts.append(boundary(1076, 140, 1076, 514, "2. Mantis Orchestration Core", stroke="#0F766E", fill="#F0FDFA"))
+    # Bottom row: Ephemeral Docker Boundary <- Orchestration Core; outputs go to Operator Delivery
+    parts.append(boundary(1076, 756, 1076, 580, "3. Ephemeral Docker Boundary", stroke="#2563EB", fill="#EFF6FF", dashed=True))
+    parts.append(boundary(72, 756, 740, 580, "4. Operator Delivery", stroke="#475569", fill="#F8FAFC"))
 
-    # 2. Orchestration Core
-    parts.append(card(604, 200, 364, 120, "fastapi", "FastAPI & CLI Engine", "Recon, classifier, and SSE broker", border="#5EEAD4", step="3"))
-    parts.append(card(604, 400, 364, 120, "gemini", "Gemini Agent Loop", "Plans tools and deduplicates CVEs", border="#C4B5FD", step="4"))
-    parts.append(card(604, 640, 364, 120, "sqlite", "SQLite History Store", "Persists scans, events, and findings", border="#94A3B8", step="6"))
+    parts.append(card(94, 192, 216, 140, "target", "Web Application", "Local lab or owned URL", border="#7DD3FC", step="1"))
+    parts.append(card(94, 474, 216, 140, "github", "Git Repository", "Owned repo or Dockerfile", border="#7DD3FC", step="1"))
+    parts.append(card(574, 333, 216, 140, "gate", "Authorization Gate", "Enforces ownership policy", border="#34D399", step="2"))
 
-    # 3. Ephemeral Docker Boundary
-    parts.append(card(1090, 200, 290, 120, "docker", "Container Provisioner", "Spawns and destroys throwaway runners", border="#93C5FD", step="5"))
-    parts.append(card(1090, 380, 290, 118, "owasp", "OWASP ZAP Runner", "Headless baseline web DAST scan", border="#93C5FD"))
-    parts.append(card(1090, 540, 290, 118, "trivy", "Trivy & Grype SCA", "CVEs, IaC, Hadolint, Dockle", border="#93C5FD"))
-    parts.append(card(1090, 700, 290, 118, "semgrep", "Semgrep & Gitleaks", "SAST rules and secret detection", border="#93C5FD"))
+    parts.append(card(1104, 192, 370, 140, "fastapi", "FastAPI & CLI Engine", "Recon, classifier, and SSE broker", border="#5EEAD4", step="3"))
+    parts.append(card(1104, 470, 370, 140, "gemini", "Gemini Agent Loop", "Plans tools and deduplicates CVEs", border="#C4B5FD", step="4"))
+    parts.append(card(1754, 470, 370, 140, "sqlite", "SQLite History Store", "Persists scans, events, and findings", border="#94A3B8", step="6"))
 
-    # 4. Operator Delivery
-    parts.append(card(1534, 240, 192, 124, "react", "React Dashboard", "Live thoughts, terminal, history", border="#CBD5E1", step="7"))
-    parts.append(card(1534, 560, 192, 124, "pdf", "PDF Report", "Charts, findings, remediation", border="#FCA5A5", step="7"))
+    parts.append(card(1434, 800, 360, 140, "docker", "Container Provisioner", "Spawns and destroys throwaway runners", border="#93C5FD", step="5"))
+    parts.append(card(1104, 1100, 320, 140, "owasp", "OWASP ZAP Runner", "Headless baseline web DAST scan", border="#93C5FD"))
+    parts.append(card(1454, 1100, 320, 140, "trivy", "Trivy & Grype SCA", "CVEs, IaC, Hadolint, Dockle", border="#93C5FD"))
+    parts.append(card(1804, 1100, 320, 140, "semgrep", "Semgrep & Gitleaks", "SAST rules and secret detection", border="#93C5FD"))
 
-    # Targets -> Authorization Gate (merge bus at x=276, single arrow into gate)
-    parts.append(line([(250, 260), (276, 260)], head=False))
-    parts.append(line([(250, 620), (276, 620)], head=False))
-    parts.append(line([(276, 260), (276, 620)], head=False))
-    parts.append(line([(276, 440), (300, 440)]))
-    parts.append(pill(276, 330, "HTTP target"))
-    parts.append(pill(276, 550, "Repo path"))
+    parts.append(card(242, 820, 440, 140, "react", "React Dashboard", "Live thoughts, terminal, history", border="#CBD5E1", step="7"))
+    parts.append(card(242, 1110, 440, 140, "pdf", "PDF Report", "Charts, findings, remediation", border="#FCA5A5", step="7"))
+
+    # Targets merge into the single Authorization Gate
+    line([(310, 236), (442, 236)], head=False)
+    line([(310, 518), (442, 518)], head=False)
+    line([(442, 236), (442, 518)], head=False)
+    line([(442, 377), (574, 377)])
+    pill(442, 306, "Submitted web app URL")
+    pill(442, 447, "Repository URL or path")
 
     # Gate -> FastAPI
-    parts.append(line([(486, 440), (540, 440), (540, 260), (604, 260)]))
-    parts.append(pill(540, 350, "Auth decision"))
+    line([(790, 377), (944, 377), (944, 236), (1104, 236)])
+    pill(944, 306, "Approved scan scope")
 
-    # Core vertical flow
-    parts.append(line([(786, 320), (786, 400)]))
-    parts.append(pill(786, 360, "Recon profile"))
-    parts.append(line([(786, 520), (786, 640)]))
-    parts.append(pill(786, 580, "Deduped results"))
+    # Core
+    line([(1289, 332), (1289, 470)])
+    pill(1289, 401, "Detected technology stack")
+    line([(1474, 540), (1754, 540)])
+    pill(1614, 540, "Deduped findings + events")
 
-    # Gemini -> Provisioner (toolkit plan) via gutter x=1031
-    parts.append(line([(968, 440), (1031, 440), (1031, 260), (1090, 260)]))
-    parts.append(pill(1031, 350, "Toolkit plan"))
+    # Gemini -> Docker provisioner through the middle gutter
+    line([(1289, 610), (1289, 705), (1614, 705), (1614, 800)])
+    pill(1452, 705, "Selected scanner toolkit plan")
 
-    # Provisioner -> scanners via right spine x=1412
-    parts.append(line([(1380, 260), (1412, 260)], head=False))
-    parts.append(line([(1412, 260), (1412, 759)], head=False))
-    parts.append(line([(1412, 439), (1380, 439)]))
-    parts.append(line([(1412, 599), (1380, 599)]))
-    parts.append(line([(1412, 759), (1380, 759)]))
-    parts.append(pill(1412, 350, "Web DAST"))
-    parts.append(pill(1412, 680, "Repo mount"))
+    # Provisioner -> web scanner and read-only repository scanners
+    line([(1434, 850), (1264, 850), (1264, 1100)])
+    pill(1264, 1018, "ZAP baseline target URL")
+    line([(1614, 940), (1614, 984), (1964, 984)], head=False)
+    line([(1614, 984), (1614, 1100)])
+    line([(1964, 984), (1964, 1100)])
+    pill(1614, 1042, "Read-only repo mount")
+    pill(1964, 1042, "Read-only source files")
 
-    # Findings back: lower gutter y=600, lane x=1012, into Gemini bottom-right area
-    parts.append(line([(1090, 600), (1012, 600), (1012, 490), (968, 490)]))
-    parts.append(pill(1012, 560, "JSON findings"))
+    # Findings from all scanners return to Gemini without crossing other routes
+    line([(1964, 1240), (1964, 1290), (1008, 1290)], head=False)
+    line([(1264, 1240), (1264, 1290)], head=False)
+    line([(1614, 1240), (1614, 1290)], head=False)
+    line([(1008, 1290), (1008, 514), (1104, 514)])
+    pill(1439, 1290, "Normalized JSON findings")
 
-    # SSE: top gutter y=108
-    parts.append(line([(786, 200), (786, 108), (1630, 108), (1630, 240)]))
-    parts.append(pill(1200, 108, "Live SSE stream"))
+    # SSE: outer top and left gutters
+    line([(1436, 192), (1436, 108), (34, 108), (34, 864), (242, 864)])
+    pill(740, 108, "Live SSE agent events")
 
-    # PDF: bottom gutter y=930
-    parts.append(line([(786, 760), (786, 930), (1630, 930), (1630, 684)]))
-    parts.append(pill(1200, 930, "Render PDF report"))
+    # PDF: outer right and bottom gutters
+    line([(2124, 540), (2186, 540), (2186, 1378), (462, 1378), (462, 1250)])
+    pill(1300, 1378, "Generated PDF report")
+
+    # Stop each arrow at the edges of its own label so no line runs through text.
+    for points, head in flows:
+        segments: list[list[tuple[float, float]]] = [[points[0]]]
+        for a, b in zip(points, points[1:]):
+            ax, ay = a
+            bx, by = b
+            cuts: list[tuple[float, float]] = []
+            length = abs(bx - ax) + abs(by - ay)
+            for lx, ly, pw, _ in labels:
+                if ay == by and abs(ay - ly) < 0.01 and min(ax, bx) < lx < max(ax, bx):
+                    lo, hi = lx - pw / 2, lx + pw / 2
+                    cuts.append(tuple(sorted((abs(lo - ax), abs(hi - ax)))))
+                elif ax == bx and abs(ax - lx) < 0.01 and min(ay, by) < ly < max(ay, by):
+                    lo, hi = ly - 13, ly + 13
+                    cuts.append(tuple(sorted((abs(lo - ay), abs(hi - ay)))))
+            def at(d: float) -> tuple[float, float]:
+                t = d / length if length else 0
+                return (ax + (bx - ax) * t, ay + (by - ay) * t)
+            for lo, hi in sorted(cuts):
+                segments[-1].append(at(lo))
+                segments.append([at(hi)])
+            segments[-1].append(b)
+        for i, seg in enumerate(segments):
+            pts = " ".join(f"{x:g},{y:g}" for x, y in seg)
+            marker = ' marker-end="url(#arr)"' if head and i == len(segments) - 1 else ""
+            parts.append(f'<polyline class="flow" points="{pts}" fill="none" stroke="#475569" stroke-width="2" stroke-linejoin="round"{marker}/>')
+
+    for lx, ly, pw, label in labels:
+        parts.append(
+            f'<g class="arrow-label">'
+            f'<rect x="{lx - pw/2:g}" y="{ly - 13:g}" width="{pw:g}" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>'
+            f'<text x="{lx:g}" y="{ly + 4.3:g}" text-anchor="middle" font-family="{FONT}" font-size="13" font-weight="bold" fill="#334155">{esc(label)}</text>'
+            f'</g>'
+        )
 
     parts.append("</svg>")
     return "".join(parts)
@@ -226,7 +268,7 @@ def main() -> None:
     cairosvg.svg2png(bytestring=LOGO_SVG.encode("utf-8"), write_to=str(OUT_DIR / "logo.png"), output_width=512, output_height=512)
     arch_svg = build_architecture_svg()
     (OUT_DIR / "architecture.svg").write_text(arch_svg, encoding="utf-8")
-    cairosvg.svg2png(bytestring=arch_svg.encode("utf-8"), write_to=str(OUT_DIR / "architecture.png"), output_width=1780, output_height=1010)
+    cairosvg.svg2png(bytestring=arch_svg.encode("utf-8"), write_to=str(OUT_DIR / "architecture.png"), output_width=2220, output_height=1418)
     print("Regenerated logo.png and architecture.png")
 
 
