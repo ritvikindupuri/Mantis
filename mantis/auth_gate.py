@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from mantis.models import AuthorizationDecision, AuthorizationMode, ReconProfile, TargetType
+from mantis.targets import image_reference, runtime_container_name
 
 
 def detect_owner_github(override: str | None = None) -> str:
@@ -113,6 +114,31 @@ def evaluate_authorization(
                 f"Repository is outside operator account '{operator_owner}' and was not explicitly authorized. "
                 "Restricted to passive metadata reconnaissance only."
             ),
+            target_normalized=cleaned,
+        )
+
+    if target_type == TargetType.CONTAINER_IMAGE:
+        ref = image_reference(cleaned) or cleaned
+        if recon.image_origin == "local":
+            return AuthorizationDecision(
+                allowed_active=True,
+                mode=AuthorizationMode.LOCAL_CONTAINER,
+                reason=f"Image '{ref}' was built on this Docker host and is treated as operator-owned; authorized for image scanning.",
+                target_normalized=ref,
+            )
+        return AuthorizationDecision(
+            allowed_active=True,
+            mode=AuthorizationMode.PUBLIC_REGISTRY_IMAGE,
+            reason=f"'{ref}' is a published registry image. Scanning a published image is passive analysis of that artifact, so it is authorized.",
+            target_normalized=ref,
+        )
+
+    if target_type == TargetType.CONTAINER_RUNTIME:
+        name = runtime_container_name(cleaned) or cleaned
+        return AuthorizationDecision(
+            allowed_active=True,
+            mode=AuthorizationMode.LOCAL_CONTAINER,
+            reason=f"Container '{name}' runs on this Docker host and is treated as operator-owned. Mantis reads its configuration without executing anything inside it.",
             target_normalized=cleaned,
         )
 

@@ -126,6 +126,27 @@ def parse_trivy_json(raw: str) -> list[Finding]:
                     evidence=f"Package: {pkg} {installed} -> Fixed: {fixed or 'unpatched'}",
                 )
             )
+        for sec in res.get("Secrets", []) or []:
+            sid = sec.get("RuleID") or "TRIVY-SECRET"
+            start = sec.get("StartLine")
+            loc = f"{target}:{start}" if start else target
+            title = sec.get("Title") or sid
+            findings.append(
+                Finding(
+                    id=_make_id("trivy", sid, loc, title),
+                    scanner="trivy",
+                    scanners=["trivy"],
+                    rule_id=sid,
+                    title=f"Secret in image: {title}"[:180],
+                    severity=_norm_severity(sec.get("Severity")),
+                    category="Secret Exposure",
+                    description="Trivy detected a credential or secret embedded in the image layer. The secret value is not recorded.",
+                    location=loc,
+                    cve_or_cwe="CWE-798",
+                    remediation="Remove the secret from the image, rebuild it, and rotate the exposed credential.",
+                    evidence=f"Rule: {sid} | Category: {sec.get('Category', 'secret')} | Value redacted",
+                )
+            )
         for mis in res.get("Misconfigurations", []) or []:
             mid = mis.get("ID") or mis.get("AVDID") or "TRIVY-MISCONFIG"
             title = mis.get("Title") or mid
@@ -336,8 +357,13 @@ def deduplicate_and_prioritize(findings: list[Finding]) -> list[Finding]:
     for f in findings:
         # Build canonical dedup key: for CVEs, key on CVE + package token; otherwise rule_id + location
         if f.cve_or_cwe and f.cve_or_cwe.upper().startswith(("CVE-", "GHSA-")):
-            pkg_match = re.search(r"\(([^@)]+)", f.location)
-            pkg = pkg_match.group(1).lower() if pkg_match else f.location.lower()
+            # Image scans add a "(debian 10.9)" suffix before the package, so use the last "(package@version)" group.
+            pkg_matches = re.findall(r"\(([^@()]+)@[^()]*\)", f.location)
+            if pkg_matches:
+                pkg = pkg_matches[-1].strip().lower()
+            else:
+                pkg_match = re.search(r"\(([^@)]+)", f.location)
+                pkg = pkg_match.group(1).lower() if pkg_match else f.location.lower()
             key = f"cve:{f.cve_or_cwe.upper()}:{pkg}"
         else:
             key = f"rule:{f.rule_id.upper()}:{f.location.lower()}"

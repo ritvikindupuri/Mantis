@@ -16,6 +16,8 @@ def utc_now_iso() -> str:
 class TargetType(str, Enum):
     WEB_APPLICATION = "web_application"
     CONTAINER_REPO = "container_repo"
+    CONTAINER_IMAGE = "container_image"
+    CONTAINER_RUNTIME = "container_runtime"
 
 
 class AuthorizationMode(str, Enum):
@@ -23,6 +25,8 @@ class AuthorizationMode(str, Enum):
     OWNED_REPOSITORY = "owned_repository"
     EXPLICIT_OWNER_CONFIRMATION = "explicit_owner_confirmation"
     PASSIVE_RECON_ONLY = "passive_recon_only"
+    PUBLIC_REGISTRY_IMAGE = "public_registry_image"
+    LOCAL_CONTAINER = "local_container"
 
 
 class Severity(str, Enum):
@@ -91,6 +95,10 @@ class ReconProfile(BaseModel):
     tls_enabled: bool = False
     practice_app_signature: str | None = None
     notes: list[str] = Field(default_factory=list)
+    image_reference: str | None = None
+    image_origin: str | None = None
+    image_id: str | None = None
+    container_name: str | None = None
 
 
 class Finding(BaseModel):
@@ -106,6 +114,8 @@ class Finding(BaseModel):
     cve_or_cwe: str | None = None
     remediation: str = ""
     evidence: str = ""
+    layer: str | None = None
+    cis_control: str | None = None
 
 
 class ScanEvent(BaseModel):
@@ -188,6 +198,7 @@ class ScanSummary(BaseModel):
     structured_summary: StructuredSummary | None = None
     top_priorities: list[str] = Field(default_factory=list)
     ai_provider: str = "deterministic-fallback"
+    container_posture: dict[str, Any] | None = None
 
 
 class ScanRecord(BaseModel):

@@ -186,6 +186,39 @@ def generate_pdf_report(record: ScanRecord, events: list[ScanEvent], output_path
     else:
         story.append(Paragraph(escape(clean_text(record.summary.executive_summary or "No summary available.", record.target)), body_style))
 
+    posture = record.summary.container_posture
+    if posture:
+        story.append(Spacer(1, 8))
+        story.append(Paragraph("<b>Container Posture</b>", body_style))
+        rows = [["Layer", "Status", "Critical", "High", "Medium", "Low", "Info", "Total"]]
+        status_labels = {
+            "at_risk": "At risk",
+            "needs_review": "Needs review",
+            "informational": "Informational",
+            "clean": "No issues",
+            "not_checked": "Not checked",
+        }
+        for layer in posture.get("layers", []):
+            counts = layer.get("severity_counts", {})
+            checked = layer.get("status") != "not_checked"
+            rows.append([
+                layer.get("label", ""),
+                status_labels.get(layer.get("status"), layer.get("status", "")),
+                *[str(counts.get(s, 0)) if checked else "-" for s in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")],
+                str(layer.get("total", 0)) if checked else "-",
+            ])
+        ptbl = Table(rows, colWidths=[1.3*inch, 1.3*inch, 0.75*inch, 0.7*inch, 0.8*inch, 0.65*inch, 0.6*inch, 0.7*inch])
+        ptbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(ptbl)
+
     # Charts
     story.append(Spacer(1, 10))
     chart_png = _make_charts_png(record)

@@ -30,6 +30,11 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose }) => {
                 {finding.severity}
               </span>
               <span className="font-mono text-xs text-slate-500">{finding.rule_id}</span>
+              {finding.layer && (
+                <span className="text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full capitalize">
+                  {finding.layer === "dockerfile" ? "Dockerfile" : finding.layer}
+                </span>
+              )}
               {finding.cve_or_cwe && finding.cve_or_cwe !== finding.rule_id && (
                 <span className="font-mono text-xs text-teal-700 bg-teal-50 px-2 py-0.5 rounded">
                   {finding.cve_or_cwe}

@@ -470,7 +470,7 @@ def cleanup_temp_directory(path: Path, emit: Emit) -> None:
 
 
 SCANNER_REASONS = {
-    "trivy": "Check the repository's dependencies for known vulnerabilities and its configuration files for misconfigurations.",
+    "trivy": "Check the target for known vulnerabilities in its packages and for misconfigurations.",
     "grype": "Independently check the repository's packages for known vulnerabilities and compare the results with Trivy.",
     "gitleaks": "Check the repository for exposed credentials and other secrets.",
     "semgrep": "Analyze the source code for insecure coding patterns.",
@@ -540,6 +540,8 @@ class EphemeralContainerSession:
                 reason += " Use the host network so the scanner can reach the local web application."
             elif self.network_mode:
                 reason += f" Use the {self.network_mode} network to reach the web application."
+        elif any(isinstance(v, dict) and v.get("bind") == "/image-input" for v in self.volumes.values()):
+            reason = "Start a separate scanner container with Trivy, Grype, and Dockle. Mount the saved image archive read-only, without the host Docker socket."
         else:
             reason = "Start a separate repository-scanner container with Trivy, Grype, Gitleaks, Semgrep, and the other selected scanners."
             if any(isinstance(v, dict) and v.get("bind") == "/target" and v.get("mode") == "ro" for v in self.volumes.values()):

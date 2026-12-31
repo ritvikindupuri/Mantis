@@ -156,15 +156,16 @@ def build_architecture_svg() -> str:
         labels.append((lx, ly, round(width + 26), label))
 
     # Top row: Target Surface -> Orchestration Core
-    parts.append(boundary(72, 140, 740, 514, "1. Target Surface", stroke="#0284C7", fill="#F0F9FF"))
+    parts.append(boundary(72, 140, 740, 590, "1. Target Surface", stroke="#0284C7", fill="#F0F9FF"))
     parts.append(boundary(1076, 140, 1076, 514, "2. Mantis Orchestration Core", stroke="#0F766E", fill="#F0FDFA"))
     # Bottom row: Ephemeral Docker Boundary <- Orchestration Core; outputs go to Operator Delivery
     parts.append(boundary(1076, 756, 1076, 580, "3. Ephemeral Docker Boundary", stroke="#2563EB", fill="#EFF6FF", dashed=True))
     parts.append(boundary(72, 756, 740, 580, "4. Operator Delivery", stroke="#475569", fill="#F8FAFC"))
 
     parts.append(card(94, 192, 216, 140, "target", "Web Application", "Local lab or owned URL", border="#7DD3FC", step="1"))
-    parts.append(card(94, 474, 216, 140, "github", "Git Repository", "Owned repo or Dockerfile", border="#7DD3FC", step="1"))
-    parts.append(card(574, 333, 216, 140, "gate", "Authorization Gate", "Enforces ownership policy", border="#34D399", step="2"))
+    parts.append(card(94, 360, 216, 140, "docker", "Container Target", "Image or running container", border="#7DD3FC", step="1"))
+    parts.append(card(94, 536, 216, 140, "github", "Git Repository", "Owned repo or Dockerfile", border="#7DD3FC", step="1"))
+    parts.append(card(574, 360, 216, 140, "gate", "Authorization Gate", "Enforces ownership policy", border="#34D399", step="2"))
 
     parts.append(card(1104, 192, 370, 140, "fastapi", "FastAPI & CLI Engine", "Recon, classifier, and SSE broker", border="#5EEAD4", step="3"))
     parts.append(card(1104, 470, 370, 140, "gemini", "Gemini Agent Loop", "Plans tools and deduplicates CVEs", border="#C4B5FD", step="4"))
@@ -179,16 +180,18 @@ def build_architecture_svg() -> str:
     parts.append(card(242, 1110, 440, 140, "pdf", "PDF Report", "Charts, findings, remediation", border="#FCA5A5", step="7"))
 
     # Targets merge into the single Authorization Gate
-    line([(310, 236), (442, 236)], head=False)
-    line([(310, 518), (442, 518)], head=False)
-    line([(442, 236), (442, 518)], head=False)
-    line([(442, 377), (574, 377)])
-    pill(442, 306, "Submitted web app URL")
-    pill(442, 447, "Repository URL or path")
+    line([(310, 262), (442, 262)], head=False)
+    line([(310, 430), (442, 430)], head=False)
+    line([(310, 606), (442, 606)], head=False)
+    line([(442, 262), (442, 606)], head=False)
+    line([(442, 430), (574, 430)])
+    pill(442, 342, "Submitted web app URL")
+    pill(442, 404, "Image ref or container:name")
+    pill(442, 518, "Repository URL or path")
 
     # Gate -> FastAPI
-    line([(790, 377), (944, 377), (944, 236), (1104, 236)])
-    pill(944, 306, "Approved scan scope")
+    line([(790, 430), (944, 430), (944, 236), (1104, 236)])
+    pill(944, 333, "Approved scan scope")
 
     # Core
     line([(1289, 332), (1289, 470)])
@@ -206,7 +209,7 @@ def build_architecture_svg() -> str:
     line([(1614, 940), (1614, 984), (1964, 984)], head=False)
     line([(1614, 984), (1614, 1100)])
     line([(1964, 984), (1964, 1100)])
-    pill(1614, 1042, "Read-only repo mount")
+    pill(1614, 1042, "Read-only repo or image tar")
     pill(1964, 1042, "Read-only source files")
 
     # Findings from all scanners return to Gemini without crossing other routes

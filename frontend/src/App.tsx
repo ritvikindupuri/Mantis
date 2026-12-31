@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
+  Box,
   ChevronRight,
   Clock,
   Download,
@@ -27,6 +29,7 @@ import {
 import { MantisLogo } from "./components/MantisLogo";
 import { FindingDrawer } from "./components/FindingDrawer";
 import ExecutiveSummary from "./components/ExecutiveSummary";
+import ContainerSecurity, { LayerId } from "./components/ContainerSecurity";
 import { ScanTimeline } from "./components/ScanTimeline";
 import { AnimatedNumber, buildScannerData, ChartTooltip, useReducedMotion, useStagedData } from "./components/LiveResults";
 import { deriveLiveResults, SEVERITIES } from "./liveResults";
@@ -79,6 +82,7 @@ export default function App() {
   // Filters & drawer
   const [sevFilter, setSevFilter] = useState<string>("ALL");
   const [scannerFilter, setScannerFilter] = useState<string>("ALL");
+  const [layerFilter, setLayerFilter] = useState<LayerId | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
 
@@ -358,6 +362,7 @@ export default function App() {
       if (sevFilter !== "ALL" && f.severity !== sevFilter) return false;
       const scs = f.scanners?.length ? f.scanners : [f.scanner];
       if (scannerFilter !== "ALL" && !scs.includes(scannerFilter)) return false;
+      if (layerFilter && f.layer !== layerFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
@@ -369,7 +374,7 @@ export default function App() {
       }
       return true;
     });
-  }, [viewScan, sevFilter, scannerFilter, searchQuery]);
+  }, [viewScan, sevFilter, scannerFilter, searchQuery, layerFilter]);
 
   const delayedFindings = useStagedData(filteredFindings, 380, animateResults, activeScan?.id);
 
@@ -429,6 +434,10 @@ export default function App() {
                     <div className="flex items-center gap-1.5">
                       {s.target_type === "web_application" ? (
                         <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : s.target_type === "container_image" ? (
+                        <Box className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : s.target_type === "container_runtime" ? (
+                        <Activity className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       ) : (
                         <GitBranch className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       )}
@@ -491,7 +500,7 @@ export default function App() {
                 type="text"
                 value={targetInput}
                 onChange={(e) => setTargetInput(e.target.value)}
-                placeholder="GitHub repository URL, local path, or web application URL..."
+                placeholder="Repository, image (nginx:1.19), container:name, or web URL..."
                 className="w-full pl-3.5 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 focus:bg-white transition-all"
               />
             </div>
@@ -545,6 +554,10 @@ export default function App() {
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                       {activeScan.target_type === "web_application"
                         ? "Web Application (DAST)"
+                        : activeScan.target_type === "container_image"
+                        ? "Container Image"
+                        : activeScan.target_type === "container_runtime"
+                        ? "Running Container"
                         : "Container & Repo (SAST/SCA)"}
                     </span>
                   )}
@@ -746,8 +759,23 @@ export default function App() {
 
             </div>
 
+            {viewScan && (
+              <ContainerSecurity
+                scan={viewScan}
+                findings={viewScan.findings ?? []}
+                scanners={viewScan.summary.scanners_executed ?? []}
+                selected={layerFilter}
+                onSelect={(layer) => {
+                  setLayerFilter(layer);
+                  if (layer) {
+                    window.setTimeout(() => document.querySelector("[data-findings-table]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                  }
+                }}
+              />
+            )}
+
             {/* Interactive Findings Table */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div data-findings-table className="bg-white border border-slate-200 rounded-xl overflow-hidden scroll-mt-4">
               <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4 text-teal-700" />

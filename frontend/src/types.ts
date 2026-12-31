@@ -9,7 +9,7 @@ export interface AuthorizationDecision {
 
 export interface ReconProfile {
   target: string;
-  target_type: "web_application" | "container_repo";
+  target_type: "web_application" | "container_repo" | "container_image" | "container_runtime";
   detected_stack: string[];
   languages: string[];
   frameworks: string[];
@@ -38,6 +38,8 @@ export interface Finding {
   cve_or_cwe?: string | null;
   remediation: string;
   evidence: string;
+  layer?: "dockerfile" | "image" | "runtime" | null;
+  cis_control?: string | null;
 }
 
 export interface ScanSummary {
@@ -57,12 +59,24 @@ export interface ScanSummary {
   } | null;
   top_priorities: string[];
   ai_provider: string;
+  container_posture?: {
+    layers: {
+      layer: "dockerfile" | "image" | "runtime";
+      label: string;
+      total: number;
+      severity_counts: Record<Severity, number>;
+      status: string;
+    }[];
+    overall: string;
+    total: number;
+    checked_layers: number;
+  } | null;
 }
 
 export interface ScanRecord {
   id: string;
   target: string;
-  target_type?: "web_application" | "container_repo" | null;
+  target_type?: "web_application" | "container_repo" | "container_image" | "container_runtime" | null;
   status: "queued" | "running" | "completed" | "failed";
   created_at: string;
   started_at?: string | null;

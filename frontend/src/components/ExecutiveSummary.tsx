@@ -165,6 +165,20 @@ export default function ExecutiveSummary({ scan, stack }: { scan: ScanRecord; st
         </div>
       )}
 
+      {!pending && scan.summary.container_posture && (
+        <div data-container-posture className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="text-[11px] font-medium text-slate-400 mr-1">Container posture</div>
+          {scan.summary.container_posture.layers.map((layer) => (
+            <span key={layer.layer} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700">
+              <span className="font-medium">{layer.label}</span>
+              <span className="tabular-nums text-slate-500">
+                {layer.status === "not_checked" ? "not checked" : layer.total}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+
       {stack.length > 0 && (
         <div className="mt-5 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
           <div className="text-[11px] font-medium text-slate-400 mr-1">Detected Stack</div>

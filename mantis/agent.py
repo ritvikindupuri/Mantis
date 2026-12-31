@@ -14,6 +14,14 @@ from typing import Callable
 import httpx
 
 from mantis.auth_gate import evaluate_authorization
+from mantis.container_flow import (
+    image_recon,
+    inspect_runtime_container,
+    run_image_scanners,
+    runtime_recon,
+)
+from mantis.image_scan import assign_layers, container_posture, prepare_image_archive
+from mantis.runtime_checks import evaluate_runtime
 from mantis.containers import (
     EphemeralContainerSession,
     REPO_SCANNER_IMAGE,
@@ -238,6 +246,7 @@ def run_assessment(
     def publish_findings(scanner: str, added: list[Finding]) -> None:
         """Publish the cumulative normalized results as soon as one scanner finishes."""
         deduped = deduplicate_and_prioritize(all_findings)
+        assign_layers(deduped, record.target_type)
         counts = {s.value: 0 for s in Severity}
         for finding in deduped:
             counts[finding.severity.value] += 1
@@ -260,6 +269,7 @@ def run_assessment(
                 },
                 "completed_scanners": len(completed),
                 "planned_scanners": list(planned),
+                "container_posture": container_posture(deduped, record.target_type, scanners_executed),
             },
         )
 
@@ -271,7 +281,14 @@ def run_assessment(
         record.target_type = target_type
 
         repo_path: Path | None = None
-        if target_type == TargetType.CONTAINER_REPO:
+        runtime_attrs: dict | None = None
+        runtime_name = ""
+        if target_type == TargetType.CONTAINER_IMAGE:
+            recon = image_recon(target)
+        elif target_type == TargetType.CONTAINER_RUNTIME:
+            runtime_attrs, runtime_name = inspect_runtime_container(target, emit)
+            recon = runtime_recon(target, runtime_attrs, runtime_name)
+        elif target_type == TargetType.CONTAINER_REPO:
             # Check authorization BEFORE cloning external repos if possible
             prelim_recon = ReconProfile(target=target, target_type=target_type, detected_stack=["Git Repository"])
             prelim_auth = evaluate_authorization(target, target_type, prelim_recon, authorized, owner_github)
@@ -377,6 +394,49 @@ def run_assessment(
                     "ZAP completed without writing /zap/wrk/zap-report.json; passive recon findings are preserved.",
                     {"scanner": "owasp-zap"},
                 )
+
+        elif target_type in (TargetType.CONTAINER_IMAGE, TargetType.CONTAINER_RUNTIME):
+            image_ref = recon.image_reference or target
+            if target_type == TargetType.CONTAINER_RUNTIME:
+                planned = ["runtime-check", "trivy", "grype", "dockle"]
+                assert runtime_attrs is not None
+                runtime_findings = evaluate_runtime(runtime_attrs, runtime_name)
+                all_findings.extend(runtime_findings)
+                scanners_executed.append("runtime-check")
+                publish_findings("runtime-check", runtime_findings)
+                emit(
+                    EventType.AGENT_THOUGHT,
+                    f"Runtime check completed ({len(runtime_findings)} findings)",
+                    f"Checked the container configuration against CIS Docker Benchmark runtime controls and flagged {len(runtime_findings)} risky setting(s). Next, scan the container's image.",
+                    {"scanner": "runtime-check", "count": len(runtime_findings)},
+                )
+            else:
+                planned = ["trivy", "grype", "dockle"]
+
+            thought = reasoner.plan_thought(recon, auth, planned)
+            emit(EventType.AGENT_THOUGHT, "Agent planning container security toolkit", thought, {"provider": reasoner.provider, "planned": planned})
+            emit(
+                EventType.AGENT_PLAN,
+                "Selected toolkit: mantis-toolkit-repo (Trivy, Grype, Dockle)",
+                "Execution order: trivy, grype, dockle on a read-only image archive",
+                {"scanners": planned, "image": REPO_SCANNER_IMAGE},
+            )
+            emit(EventType.PHASE_CHANGE, "Phase 3: Preparing Scanners", "Preparing the image archive and disposable scanner container", {"phase": "container_scan"})
+
+            pulled = {"pulled": False}
+            image_tar, image_attrs = prepare_image_archive(image_ref, emit, pulled)
+            if image_attrs is not None and recon.image_origin != ("registry" if image_attrs.get("RepoDigests") else "local"):
+                recon.image_origin = "registry" if image_attrs.get("RepoDigests") else "local"
+            if image_tar is None:
+                emit(EventType.ERROR, "Image archive unavailable", f"Could not prepare an archive of {image_ref}; image scanners were skipped.", {"image": image_ref})
+            else:
+                temp_dirs.append(image_tar.parent)
+                with EphemeralContainerSession(
+                    image=REPO_SCANNER_IMAGE,
+                    emit=emit,
+                    volumes={str(image_tar.parent): {"bind": "/image-input", "mode": "ro"}},
+                ) as sess:
+                    run_image_scanners(sess, image_ref, all_findings, scanners_executed, publish_findings, emit)
 
         else:
             # CONTAINER_REPO path
@@ -489,6 +549,7 @@ def run_assessment(
         # Phase 4: Correlation, Deduplication & Synthesis
         emit(EventType.PHASE_CHANGE, "Phase 4: Deduplication & Synthesis", "Correlating findings across scanners and generating executive summary", {"phase": "synthesis"})
         deduped = deduplicate_and_prioritize(all_findings)
+        assign_layers(deduped, target_type, bool(recon and recon.has_dockerfile))
         record.findings = deduped
 
         counts = {s.value: 0 for s in Severity}
@@ -506,6 +567,7 @@ def run_assessment(
             scanners_executed=scanners_executed,
             executive_summary=exec_summary,
             structured_summary=structured,
+            container_posture=container_posture(deduped, target_type, scanners_executed),
             top_priorities=priorities,
             ai_provider=reasoner.provider,
         )

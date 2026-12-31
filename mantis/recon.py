@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import httpx
 
 from mantis.models import Finding, ReconProfile, Severity, TargetType
+from mantis.targets import classify_container_target
 
 REQUIRED_SECURITY_HEADERS: dict[str, tuple[Severity, str, str]] = {
     "content-security-policy": (
@@ -67,6 +68,9 @@ MANIFEST_LANGUAGE_MAP: dict[str, str] = {
 def classify_target(target: str) -> TargetType:
     """Classify a submitted target as a container/repository or web application."""
     t = target.strip()
+    container_type = classify_container_target(t)
+    if container_type is not None:
+        return container_type
     if Path(t).exists():
         return TargetType.CONTAINER_REPO
     if t.startswith("git@") or t.endswith(".git"):
