@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 
 def utc_now_iso() -> str:
@@ -136,6 +137,45 @@ class ScanRequest(BaseModel):
     )
 
 
+class StructuredSummary(BaseModel):
+    model_config = ConfigDict(strict=False)
+
+    verdict: str
+    key_points: list[str]
+    top_fixes: list[str]
+    details: str
+    key_point_severities: list[Severity] = Field(default_factory=list)
+    engine: str = ""
+
+    @field_validator("verdict", "details")
+    @classmethod
+    def validate_text(cls, value: str, info):
+        value = value.strip()
+        if not value:
+            raise ValueError("Summary text cannot be empty")
+        if info.field_name == "verdict":
+            if len(value.split()) > 12 or len(value) > 140:
+                raise ValueError("Verdict must be at most 12 words")
+            if re.search(r"[.!?][\"')\]]*\s+\S", value):
+                raise ValueError("Verdict must be one sentence")
+        elif len(value) > 4000:
+            raise ValueError("Details are too long")
+        return value
+
+    @field_validator("key_points", "top_fixes")
+    @classmethod
+    def validate_items(cls, values: list[str], info):
+        cleaned = [v.strip() for v in values]
+        if info.field_name == "key_points" and len(cleaned) != 3:
+            raise ValueError("Exactly three key points are required")
+        if info.field_name == "top_fixes" and len(cleaned) > 3:
+            raise ValueError("At most three fixes are allowed")
+        for value in cleaned:
+            if not value or len(value.split()) > 12 or len(value) > 140:
+                raise ValueError("Summary items must contain 1 to 12 words")
+        return cleaned
+
+
 class ScanSummary(BaseModel):
     risk_rating: str = "LOW"
     risk_score: int = 0
@@ -145,6 +185,7 @@ class ScanSummary(BaseModel):
     )
     scanners_executed: list[str] = Field(default_factory=list)
     executive_summary: str = ""
+    structured_summary: StructuredSummary | None = None
     top_priorities: list[str] = Field(default_factory=list)
     ai_provider: str = "deterministic-fallback"
 

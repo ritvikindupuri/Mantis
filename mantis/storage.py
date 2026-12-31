@@ -7,6 +7,7 @@ import os
 import sqlite3
 from pathlib import Path
 
+from mantis.executive_summary import structured_for_record
 from mantis.models import (
     AuthorizationDecision,
     EventType,
@@ -137,7 +138,7 @@ class ScanStore:
         return event
 
     def _row_to_record(self, row: sqlite3.Row) -> ScanRecord:
-        return ScanRecord(
+        record = ScanRecord(
             id=row["id"],
             target=row["target"],
             target_type=TargetType(row["target_type"]) if row["target_type"] else None,
@@ -155,6 +156,8 @@ class ScanStore:
             pdf_path=row["pdf_path"],
             error_message=row["error_message"],
         )
+        record.summary.structured_summary = structured_for_record(record)
+        return record
 
     def get_scan(self, scan_id: str) -> ScanRecord | None:
         with self._conn() as conn:

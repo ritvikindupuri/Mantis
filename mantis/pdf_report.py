@@ -17,6 +17,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from mantis.executive_summary import clean_text, structured_for_record
 from mantis.models import ScanEvent, ScanRecord, Severity
 
 SEV_COLORS = {
@@ -145,13 +146,45 @@ def generate_pdf_report(record: ScanRecord, events: list[ScanEvent], output_path
 
     # Executive Summary
     story.append(Paragraph("Executive Summary", h2_style))
-    story.append(Paragraph(escape(record.summary.executive_summary or "No summary available."), body_style))
-
-    if record.summary.top_priorities:
-        story.append(Spacer(1, 6))
-        story.append(Paragraph("<b>Top Remediation Priorities</b>", body_style))
-        for idx, item in enumerate(record.summary.top_priorities, 1):
-            story.append(Paragraph(f"{idx}. {escape(item)}", small_style))
+    structured = structured_for_record(record)
+    if structured:
+        risk = record.summary.risk_rating
+        risk_color = SEV_COLORS.get(risk, SEV_COLORS["INFO"])
+        verdict_style = ParagraphStyle(
+            "MVerdict", parent=body_style, fontName="Helvetica-Bold",
+            fontSize=12, leading=16, textColor=colors.HexColor("#0F172A"), spaceAfter=9,
+        )
+        bullet_style = ParagraphStyle(
+            "MSummaryBullet", parent=body_style, leftIndent=13, firstLineIndent=-13, spaceAfter=4,
+        )
+        story.append(Paragraph(
+            f'<font color="{risk_color}" size="8.5">{escape(risk.title())} risk</font>'
+            f'<br/>{escape(clean_text(structured.verdict, record.target))}',
+            verdict_style,
+        ))
+        for idx, point in enumerate(structured.key_points):
+            sev = (
+                structured.key_point_severities[idx].value
+                if idx < len(structured.key_point_severities)
+                else "INFO"
+            )
+            story.append(Paragraph(
+                f'<font color="{SEV_COLORS.get(sev, SEV_COLORS["INFO"])}">&#8226;</font>'
+                f'&nbsp;&nbsp;{escape(clean_text(point, record.target))}',
+                bullet_style,
+            ))
+        if structured.top_fixes:
+            story.append(Spacer(1, 5))
+            story.append(Paragraph("<b>Top Fixes</b>", bullet_style))
+            for idx, item in enumerate(structured.top_fixes, 1):
+                story.append(Paragraph(
+                    f"{idx}.&nbsp;&nbsp;{escape(clean_text(item, record.target))}", bullet_style
+                ))
+        story.append(Spacer(1, 5))
+        story.append(Paragraph("<b>Full Details</b>", bullet_style))
+        story.append(Paragraph(escape(clean_text(structured.details, record.target)), body_style))
+    else:
+        story.append(Paragraph(escape(clean_text(record.summary.executive_summary or "No summary available.", record.target)), body_style))
 
     # Charts
     story.append(Spacer(1, 10))

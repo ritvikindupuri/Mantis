@@ -47,6 +47,14 @@ export interface ScanSummary {
   severity_counts: Record<Severity, number>;
   scanners_executed: string[];
   executive_summary: string;
+  structured_summary?: {
+    verdict: string;
+    key_points: string[];
+    top_fixes: string[];
+    details: string;
+    key_point_severities?: Severity[];
+    engine?: string;
+  } | null;
   top_priorities: string[];
   ai_provider: string;
 }

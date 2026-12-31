@@ -134,10 +134,16 @@ def create_app(store: ScanStore | None = None) -> FastAPI:
         if not rec:
             raise HTTPException(status_code=404, detail="Scan not found")
         pdf_path = Path(rec.pdf_path) if rec.pdf_path else (scan_store.reports_dir / f"mantis-report-{scan_id}.pdf")
-        if not pdf_path.exists():
+        legacy_pdf = bool(
+            rec.summary.structured_summary
+            and rec.summary.structured_summary.engine == "legacy"
+        )
+        if not pdf_path.exists() or legacy_pdf:
             events = scan_store.get_events(scan_id)
             generate_pdf_report(rec, events, pdf_path)
             rec.pdf_path = str(pdf_path)
+            if legacy_pdf:
+                rec.summary.structured_summary.engine = "deterministic-fallback"
             scan_store.save_scan(rec)
         return FileResponse(
             path=str(pdf_path),

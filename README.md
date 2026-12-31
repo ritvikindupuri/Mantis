@@ -39,6 +39,7 @@ Application security teams run separate static, dependency, secret, container, a
 - **Cross-Scanner Deduplication & Prioritization:** Normalizes heterogeneous scanner JSON outputs into a single schema, reconciles overlapping vulnerability advisories across scanners (such as Trivy CVE IDs and Grype GHSA advisories) with multi-scanner provenance, and prioritizes findings by severity.
 - **Progressive Live Results & Interactive Charts:** Updates risk scores, severity and scanner charts, scan progress, and severity-sorted findings as soon as each scanner finishes and its results are normalized and deduplicated. Chart tooltips show exact counts, percentages, and each scanner's severity breakdown.
 - **Live Agent Reasoning & Execution Telemetry:** Streams agent planning decisions, authorization outcomes, container lifecycle events, and live scanner command execution over Server-Sent Events (SSE) with full SQLite scan history and deletion.
+- **Concise Executive Summary:** Produces a structured verdict, key findings, and prioritized fixes with Gemini or deterministic fallback, while keeping the full narrative available in the dashboard and PDF report.
 - **Executive PDF Reporting:** Generates downloadable PDF reports containing risk scores, severity and scanner charts, stack fingerprints, deduplicated findings with actionable remediation guidance, and a container execution audit trail.
 
 ## System Architecture
@@ -139,7 +140,7 @@ Mantis was validated end to end against three real targets: a local intentionall
 | OWASP Juice Shop (`127.0.0.1:3009`) | Web Application | `lab_practice_target` | OWASP ZAP, Passive Recon | 11 | **10** (7 ZAP + 3 Header) | 26 / 100 (MEDIUM) |
 | `https://example.com` (no flag) | Web Application | `passive_recon_only` | Passive Recon only (ZAP skipped) | 6 | **6** | 21 / 100 (MEDIUM) |
 
-Automated test suite: **37 / 37 pytest tests passing**. See [Full Results (docs/RESULTS.md)](docs/RESULTS.md) for detailed scanner breakdowns, deduplication analysis, and dashboard screenshots.
+Automated test suite: **59 / 59 pytest tests passing**. See [Full Results (docs/RESULTS.md)](docs/RESULTS.md) for detailed scanner breakdowns, deduplication analysis, and dashboard screenshots.
 
 ## Known Limits
 

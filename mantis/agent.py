@@ -33,8 +33,15 @@ from mantis.models import (
     ScanStatus,
     ScanSummary,
     Severity,
+    StructuredSummary,
     TargetType,
     utc_now_iso,
+)
+from mantis.executive_summary import (
+    assign_severities,
+    build_prompt,
+    fallback_summary,
+    parse_structured_summary,
 )
 from mantis.parsers import (
     deduplicate_and_prioritize,
@@ -57,13 +64,30 @@ class GeminiReasoner:
         self.model = os.environ.get("MANTIS_GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.provider = f"gemini:{self.model}" if self.api_key else "deterministic-fallback"
 
-    def _call_gemini(self, prompt: str) -> str | None:
+    def _call_gemini(self, prompt: str, json_output: bool = False) -> str | None:
         if not self.api_key:
             return None
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        config: dict = {"temperature": 0.2, "maxOutputTokens": 450}
+        if json_output:
+            config = {
+                "temperature": 0.2,
+                "maxOutputTokens": 2048,
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "verdict": {"type": "STRING"},
+                        "key_points": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "top_fixes": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "details": {"type": "STRING"},
+                    },
+                    "required": ["verdict", "key_points", "top_fixes", "details"],
+                },
+            }
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 450},
+            "generationConfig": config,
         }
         try:
             with httpx.Client(timeout=20.0) as client:
@@ -73,8 +97,13 @@ class GeminiReasoner:
                     cands = data.get("candidates") or []
                     if cands:
                         parts = (cands[0].get("content") or {}).get("parts") or []
-                        if parts:
-                            return str(parts[0].get("text", "")).strip()
+                        text = "".join(
+                            str(part.get("text", ""))
+                            for part in parts
+                            if not part.get("thought")
+                        ).strip()
+                        if text:
+                            return text
         except Exception:
             pass
         return None
@@ -100,27 +129,13 @@ class GeminiReasoner:
             f"Provisioning an isolated disposable container to execute {', '.join(planned_tools)} in sequence and correlate findings by severity."
         )
 
-    def summarize(
+    def summarize_structured(
         self,
         recon: ReconProfile,
         auth: AuthorizationDecision,
         findings: list[Finding],
         scanners_executed: list[str],
-    ) -> tuple[str, list[str]]:
-        counts = {s.value: 0 for s in Severity}
-        for f in findings:
-            counts[f.severity.value] += 1
-
-        top_titles = [f"[{f.severity.value}] {f.title} ({f.scanner})" for f in findings[:6]]
-        prompt = (
-            "You are Mantis, a defensive AppSec/DevSecOps engineer writing an executive assessment summary. "
-            f"Target: {recon.target} ({recon.target_type.value}, stack: {', '.join(recon.detected_stack)}). "
-            f"Authorization: {auth.mode.value}. Scanners run: {', '.join(scanners_executed)}. "
-            f"Severity counts: {json.dumps(counts)}. Top findings: {'; '.join(top_titles)}. "
-            "Write a 3-sentence executive summary suitable for a security engineering report. No markdown headings."
-        )
-        ai = self._call_gemini(prompt)
-
+    ) -> tuple[StructuredSummary, list[str]]:
         priorities: list[str] = []
         seen_cat: set[str] = set()
         for f in findings:
@@ -131,27 +146,39 @@ class GeminiReasoner:
             if len(priorities) >= 5:
                 break
 
-        if ai:
-            return ai, priorities
+        if self.api_key:
+            prompt = build_prompt(recon, auth, findings, scanners_executed)
+            for attempt in range(2):
+                ai = self._call_gemini(prompt, json_output=True)
+                structured = parse_structured_summary(ai, recon.target)
+                if structured is not None:
+                    structured.engine = self.provider
+                    return assign_severities(structured, findings), priorities
+                if ai is None:
+                    break
+                prompt += (
+                    "\nThe previous response did not satisfy the required JSON format or word limits. "
+                    "Return a shorter, valid JSON object and follow every rule exactly."
+                )
 
-        if not auth.allowed_active:
-            summary = (
-                f"Mantis completed a passive reconnaissance assessment of {recon.target} because active scanning was "
-                f"restricted by the authorization gate ({auth.mode.value}). "
-                f"Passive HTTP/TLS inspection identified {len(findings)} configuration observation(s) "
-                f"({counts['HIGH']} High, {counts['MEDIUM']} Medium, {counts['LOW']} Low). "
-                "Re-run with explicit ownership confirmation (--authorized) to execute full OWASP ZAP baseline DAST."
-            )
-            return summary, priorities
-
-        summary = (
-            f"Mantis assessed {recon.target} ({recon.target_type.value}) inside an ephemeral container using "
-            f"{', '.join(scanners_executed)}. Across all scanners, Mantis normalized and deduplicated "
-            f"{len(findings)} unique finding(s): {counts['CRITICAL']} Critical, {counts['HIGH']} High, "
-            f"{counts['MEDIUM']} Medium, {counts['LOW']} Low, and {counts['INFO']} Info. "
-            "Prioritize remediating Critical/High findings and integrating these automated checks into CI/CD."
+        fallback = fallback_summary(
+            recon.target,
+            recon.target_type,
+            not auth.allowed_active,
+            findings,
+            scanners_executed,
         )
-        return summary, priorities
+        return fallback, priorities
+
+    def summarize(
+        self,
+        recon: ReconProfile,
+        auth: AuthorizationDecision,
+        findings: list[Finding],
+        scanners_executed: list[str],
+    ) -> tuple[str, list[str]]:
+        structured, priorities = self.summarize_structured(recon, auth, findings, scanners_executed)
+        return structured.details, priorities
 
 
 def compute_risk_score(findings: list[Finding]) -> tuple[int, str]:
@@ -469,7 +496,8 @@ def run_assessment(
             counts[f.severity.value] += 1
 
         score, rating = compute_risk_score(deduped)
-        exec_summary, priorities = reasoner.summarize(recon, auth, deduped, scanners_executed)
+        structured, priorities = reasoner.summarize_structured(recon, auth, deduped, scanners_executed)
+        exec_summary = structured.details
         record.summary = ScanSummary(
             risk_rating=rating,
             risk_score=score,
@@ -477,6 +505,7 @@ def run_assessment(
             severity_counts=counts,
             scanners_executed=scanners_executed,
             executive_summary=exec_summary,
+            structured_summary=structured,
             top_priorities=priorities,
             ai_provider=reasoner.provider,
         )
