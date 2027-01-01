@@ -17,7 +17,8 @@
   <a href="#usage-guide">Usage Guide</a> &bull;
   <a href="#benchmarks--audit-results">Benchmarks &amp; Audit Results</a> &bull;
   <a href="#known-limits">Known Limits</a> &bull;
-  <a href="docs/RESULTS.md">Full Results</a>
+  <a href="docs/RESULTS.md">Full Results</a> &bull;
+  <a href="docs/Mantis_Technical_Documentation.pdf">Technical Documentation (PDF)</a>
 </p>
 
 ---
@@ -173,7 +174,7 @@ Mantis was validated end to end against three real targets: a local intentionall
 | OWASP Juice Shop (`127.0.0.1:3009`) | Web Application | `lab_practice_target` | OWASP ZAP, Passive Recon | 11 | **10** (7 ZAP + 3 Header) | 26 / 100 (MEDIUM) |
 | `https://example.com` (no flag) | Web Application | `passive_recon_only` | Passive Recon only (ZAP skipped) | 6 | **6** | 21 / 100 (MEDIUM) |
 
-Automated test suite: **81 / 81 pytest tests passing**. See [Full Results (docs/RESULTS.md)](docs/RESULTS.md) for detailed scanner breakdowns, deduplication analysis, and dashboard screenshots.
+Automated test suite: **81 / 81 pytest tests passing**. See [Full Results (docs/RESULTS.md)](docs/RESULTS.md) for detailed scanner breakdowns, deduplication analysis, and dashboard screenshots. The **[Technical Documentation PDF](docs/Mantis_Technical_Documentation.pdf)** covers the architecture, authorization gate, scanner orchestration, deduplication, dashboard and reports.
 
 ## Known Limits
 
