@@ -3,6 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
+license = { text = "MIT" }
 name = "mantis-sec"
 version = "0.1.0"
 description = "Autonomous DevSecOps security-assessment orchestrator with ephemeral Docker scanner toolkits, live agent dashboard, and PDF reporting"
