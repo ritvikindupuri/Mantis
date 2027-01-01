@@ -15,6 +15,12 @@ from mantis.models import EventType, ScanEvent, ScanRecord, ScanStatus
 from mantis.pdf_report import generate_pdf_report
 from mantis.server import create_app
 from mantis.storage import ScanStore
+from mantis.verification import (
+    expected_token_for_host,
+    normalize_host,
+    verification_instructions,
+    verify_domain_ownership,
+)
 
 
 @click.group()
@@ -24,11 +30,21 @@ def main() -> None:
 
 @main.command()
 @click.argument("target")
-@click.option("--authorized", is_flag=True, help="Explicitly confirm you own or are authorized to assess this target.")
+@click.option("--authorized", is_flag=True, help="Self-attested confirmation that you own or are authorized to assess this target.")
 @click.option("--owner-github", default=None, help="GitHub username treated as operator-owned.")
+@click.option("--require-verification", is_flag=True, help="Require DNS TXT, /.well-known/mantis-verify.txt, or allowlist verification (rejects --authorized alone).")
+@click.option("--verify-token", default=None, help="Expected domain verification token (overrides derived token / MANTIS_VERIFY_TOKEN).")
 @click.option("--pdf", "pdf_out", type=click.Path(), default=None, help="Optional output path for the PDF report.")
 @click.option("--json-out", is_flag=True, help="Print full scan record as JSON.")
-def scan(target: str, authorized: bool, owner_github: str | None, pdf_out: str | None, json_out: bool) -> None:
+def scan(
+    target: str,
+    authorized: bool,
+    owner_github: str | None,
+    require_verification: bool,
+    verify_token: str | None,
+    pdf_out: str | None,
+    json_out: bool,
+) -> None:
     """Run an end-to-end Mantis DevSecOps assessment against a repo or web application."""
     store = ScanStore()
     scan_id = f"scan-{uuid.uuid4().hex[:10]}"
@@ -54,6 +70,8 @@ def scan(target: str, authorized: bool, owner_github: str | None, pdf_out: str |
         target=target,
         authorized=authorized,
         owner_github=owner_github,
+        require_verification=require_verification,
+        verify_token=verify_token,
         on_event=on_event,
     )
 
@@ -74,6 +92,27 @@ def scan(target: str, authorized: bool, owner_github: str | None, pdf_out: str |
         click.echo(f"Findings:   {rec.summary.total_findings} {rec.summary.severity_counts}")
         if rec.pdf_path:
             click.echo(f"PDF Report: {rec.pdf_path}")
+
+
+@main.command()
+@click.argument("target")
+@click.option("--check", is_flag=True, help="Verify DNS TXT or /.well-known/mantis-verify.txt now instead of only printing instructions.")
+@click.option("--method", type=click.Choice(["auto", "dns", "http"]), default="auto", show_default=True, help="Verification method to check.")
+@click.option("--token", default=None, help="Optional explicit verification token.")
+def verify(target: str, check: bool, method: str, token: str | None) -> None:
+    """Print domain ownership verification instructions or verify a public domain."""
+    host = normalize_host(target)
+    if not host:
+        raise click.ClickException(f"Could not extract a hostname from '{target}'.")
+    resolved_token = expected_token_for_host(host, explicit_token=token)
+    if not check:
+        click.echo(verification_instructions(target, resolved_token))
+        return
+    result = verify_domain_ownership(target, expected_token=resolved_token, method=method)
+    if result.verified:
+        click.echo(f"VERIFIED ({result.method}): {result.detail}")
+        return
+    raise click.ClickException(f"NOT VERIFIED: {result.detail}")
 
 
 @main.command()

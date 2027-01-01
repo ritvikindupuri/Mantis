@@ -47,6 +47,8 @@ def create_app(store: ScanStore | None = None) -> FastAPI:
             target=req.target,
             authorized=req.authorized,
             owner_github=req.owner_github,
+            require_verification=req.require_verification,
+            verify_token=req.verify_token,
             on_event=on_event,
         )
         # Generate PDF report upon completion

@@ -23,6 +23,9 @@ class TargetType(str, Enum):
 class AuthorizationMode(str, Enum):
     LAB_PRACTICE_TARGET = "lab_practice_target"
     OWNED_REPOSITORY = "owned_repository"
+    VERIFIED_DOMAIN_DNS = "verified_domain_dns"
+    VERIFIED_DOMAIN_HTTP = "verified_domain_http"
+    ALLOWLISTED_TARGET = "allowlisted_target"
     EXPLICIT_OWNER_CONFIRMATION = "explicit_owner_confirmation"
     PASSIVE_RECON_ONLY = "passive_recon_only"
     PUBLIC_REGISTRY_IMAGE = "public_registry_image"
@@ -74,6 +77,8 @@ class AuthorizationDecision(BaseModel):
     mode: AuthorizationMode
     reason: str
     target_normalized: str
+    verification_method: str | None = None
+    self_attested: bool = False
 
 
 class ReconProfile(BaseModel):
@@ -139,11 +144,19 @@ class ScanRequest(BaseModel):
     target: str = Field(..., min_length=1, description="GitHub repo URL, local directory path, or web application URL")
     authorized: bool = Field(
         default=False,
-        description="Explicit confirmation that the operator owns or is authorized to assess this target",
+        description="Self-attested confirmation that the operator owns or is authorized to assess this target",
     )
     owner_github: str | None = Field(
         default=None,
         description="Optional GitHub username override for owned-repository authorization",
+    )
+    require_verification: bool = Field(
+        default=False,
+        description="Require DNS TXT, /.well-known/mantis-verify.txt, or allowlist verification instead of self-attested confirmation",
+    )
+    verify_token: str | None = Field(
+        default=None,
+        description="Optional expected domain verification token (overrides derived token / MANTIS_VERIFY_TOKEN)",
     )
 
 

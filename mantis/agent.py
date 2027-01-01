@@ -227,6 +227,8 @@ def run_assessment(
     target: str,
     authorized: bool = False,
     owner_github: str | None = None,
+    require_verification: bool = False,
+    verify_token: str | None = None,
     on_event: Callable[[ScanEvent], None] | None = None,
 ) -> ScanRecord:
     """Run the full Mantis assessment lifecycle: recon -> classify -> auth gate -> ephemeral container -> report."""
@@ -304,7 +306,15 @@ def run_assessment(
         elif target_type == TargetType.CONTAINER_REPO:
             # Check authorization BEFORE cloning external repos if possible
             prelim_recon = ReconProfile(target=target, target_type=target_type, detected_stack=["Git Repository"])
-            prelim_auth = evaluate_authorization(target, target_type, prelim_recon, authorized, owner_github)
+            prelim_auth = evaluate_authorization(
+                target,
+                target_type,
+                prelim_recon,
+                authorized,
+                owner_github,
+                require_verification=require_verification,
+                verify_token=verify_token,
+            )
             if prelim_auth.allowed_active:
                 repo_path, tmp_clone = clone_repo_if_remote(target)
                 if tmp_clone:
@@ -329,7 +339,15 @@ def run_assessment(
 
         # Phase 2: Authorization Gate
         emit(EventType.PHASE_CHANGE, "Phase 2: Authorization Gate", "Evaluating target ownership and lab eligibility", {"phase": "auth_gate"})
-        auth = evaluate_authorization(target, target_type, recon, authorized, owner_github)
+        auth = evaluate_authorization(
+            target,
+            target_type,
+            recon,
+            authorized,
+            owner_github,
+            require_verification=require_verification,
+            verify_token=verify_token,
+        )
         record.authorization = auth
         emit(
             EventType.AUTH_DECISION,
