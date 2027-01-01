@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sse_starlette.sse import EventSourceResponse
 
-from mantis.agent import run_assessment
+from mantis.agent import GeminiReasoner, run_assessment
 from mantis.models import ScanEvent, ScanRecord, ScanRequest, ScanStatus
 from mantis.pdf_report import generate_pdf_report
 from mantis.storage import ScanStore
@@ -73,6 +73,7 @@ def create_app(store: ScanStore | None = None) -> FastAPI:
     def start_scan(req: ScanRequest) -> dict:
         scan_id = f"scan-{uuid.uuid4().hex[:10]}"
         initial = ScanRecord(id=scan_id, target=req.target.strip(), status=ScanStatus.RUNNING)
+        initial.summary.ai_provider = GeminiReasoner().provider
         scan_store.save_scan(initial)
         t = threading.Thread(target=_run_in_background, args=(scan_id, req), daemon=True)
         t.start()

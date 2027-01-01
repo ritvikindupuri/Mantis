@@ -12,6 +12,9 @@ from pathlib import Path
 from typing import Callable
 
 import httpx
+import logging
+
+log = logging.getLogger("mantis.gemini")
 
 from mantis.auth_gate import evaluate_authorization
 from mantis.container_flow import (
@@ -76,7 +79,7 @@ class GeminiReasoner:
         if not self.api_key:
             return None
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
-        config: dict = {"temperature": 0.2, "maxOutputTokens": 450}
+        config: dict = {"temperature": 0.2, "maxOutputTokens": 1200 if json_output else 450}
         if json_output:
             config = {
                 "temperature": 0.2,
@@ -97,9 +100,10 @@ class GeminiReasoner:
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": config,
         }
-        try:
-            with httpx.Client(timeout=20.0) as client:
-                r = client.post(url, json=payload)
+        for attempt in range(3):
+            try:
+                with httpx.Client(timeout=45.0) as client:
+                    r = client.post(url, json=payload)
                 if r.status_code == 200:
                     data = r.json()
                     cands = data.get("candidates") or []
@@ -112,8 +116,15 @@ class GeminiReasoner:
                         ).strip()
                         if text:
                             return text
-        except Exception:
-            pass
+                    log.warning("Gemini returned no text (attempt %d)", attempt + 1)
+                elif r.status_code in (429, 500, 502, 503, 504):
+                    log.warning("Gemini HTTP %d (attempt %d), retrying", r.status_code, attempt + 1)
+                else:
+                    log.warning("Gemini HTTP %d, not retrying", r.status_code)
+                    return None
+            except Exception as exc:  # network error or timeout
+                log.warning("Gemini request failed (attempt %d): %s", attempt + 1, type(exc).__name__)
+            time.sleep(1.5 * (attempt + 1))
         return None
 
     def plan_thought(self, recon: ReconProfile, auth: AuthorizationDecision, planned_tools: list[str]) -> str:
@@ -156,7 +167,7 @@ class GeminiReasoner:
 
         if self.api_key:
             prompt = build_prompt(recon, auth, findings, scanners_executed)
-            for attempt in range(2):
+            for attempt in range(3):
                 ai = self._call_gemini(prompt, json_output=True)
                 structured = parse_structured_summary(ai, recon.target)
                 if structured is not None:
@@ -164,6 +175,7 @@ class GeminiReasoner:
                     return assign_severities(structured, findings), priorities
                 if ai is None:
                     break
+                log.warning("Gemini summary failed validation (attempt %d)", attempt + 1)
                 prompt += (
                     "\nThe previous response did not satisfy the required JSON format or word limits. "
                     "Return a shorter, valid JSON object and follow every rule exactly."
@@ -226,6 +238,7 @@ def run_assessment(
         started_at=utc_now_iso(),
     )
     reasoner = GeminiReasoner()
+    record.summary.ai_provider = reasoner.provider
 
     def emit(ev_type: EventType, title: str, detail: str = "", metadata: dict | None = None) -> None:
         ev = ScanEvent(
