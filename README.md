@@ -52,7 +52,7 @@ Application security teams run separate static, dependency, secret, container, a
   <img src="docs/assets/architecture.png" alt="Mantis System Architecture" width="960" />
 </p>
 
-<p align="center"><b>Figure 1:</b> Mantis System Architecture</p>
+<p align="center"><b>Figure 1:</b> Mantis System Architecture — Target to Report</p>
 
 1. **Target Ingestion:** The operator submits a web application URL, GitHub repository URL, local repository path, container image reference, or `container:<name or id>` via the CLI or web dashboard.
 2. **Authorization Gate:** Mantis evaluates whether the target is a local lab practice app, an operator-owned repository, an allowlisted target, a domain verified via DNS TXT or `/.well-known/mantis-verify.txt`, a self-attested URL (`--authorized`, rejected in strict mode), a published registry image, or a local image or running container; unconfirmed public URLs are restricted to passive reconnaissance only.
