@@ -155,9 +155,10 @@ def report(scan_id: str, output: str) -> None:
 @main.command("build-images")
 def build_images() -> None:
     """Pre-build both ephemeral Mantis Docker scanner images."""
-    client = get_docker_client()
+    emit = lambda et, t, d, m: click.echo(f"[{et.value}] {t}")
+    client = get_docker_client(autostart=True, emit=emit)
     for img in [REPO_SCANNER_IMAGE, WEB_SCANNER_IMAGE]:
-        ensure_toolkit_image(client, img, lambda et, t, d, m: click.echo(f"[{et.value}] {t}"))
+        ensure_toolkit_image(client, img, emit)
 
 
 @main.command()

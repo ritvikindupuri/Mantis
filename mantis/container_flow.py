@@ -70,7 +70,7 @@ def inspect_runtime_container(target: str, emit: Emit) -> tuple[dict, str]:
     client = None
     try:
         from mantis.containers import get_docker_client
-        client = get_docker_client()
+        client = get_docker_client(autostart=True, emit=emit)
         container = client.containers.get(name)
         attrs = container.attrs or {}
         step.finish(summarize_inspect(attrs), exit_code=0, container_id=container.short_id)

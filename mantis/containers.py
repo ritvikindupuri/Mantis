@@ -7,6 +7,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -41,12 +42,137 @@ def resolve_docker_host() -> str | None:
     return None
 
 
-def get_docker_client() -> docker.DockerClient:
-    """Return a connected DockerClient using the resolved socket."""
+def _autostart_enabled() -> bool:
+    raw = os.environ.get("MANTIS_AUTOSTART_DOCKER", "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _autostart_timeout() -> float:
+    raw = os.environ.get("MANTIS_DOCKER_START_TIMEOUT", "").strip()
+    if raw:
+        try:
+            return max(5.0, float(raw))
+        except ValueError:
+            pass
+    return 90.0
+
+
+def _try_start_docker_daemon() -> str | None:
+    """Attempt to launch Docker Desktop / daemon in the background. Returns description if launched."""
+    if sys.platform == "win32":
+        candidates = [
+            shutil.which("Docker Desktop.exe"),
+            r"C:\Program Files\Docker\Docker\Docker Desktop.exe",
+            str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Docker" / "Docker" / "Docker Desktop.exe"),
+        ]
+        for exe in candidates:
+            if exe and Path(exe).exists():
+                flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                subprocess.Popen(
+                    [exe],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=flags,
+                    close_fds=True,
+                )
+                return f"Launched {exe}"
+        return None
+
+    if sys.platform == "darwin":
+        if Path("/Applications/Docker.app").exists() or shutil.which("open"):
+            subprocess.Popen(
+                ["open", "-g", "-a", "Docker"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return "Launched Docker Desktop (open -g -a Docker)"
+        return None
+
+    if shutil.which("systemctl"):
+        cmds = [["systemctl", "start", "docker"]]
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            cmds.insert(0, ["systemctl", "--user", "start", "docker"])
+        for cmd in cmds:
+            try:
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                if res.returncode == 0:
+                    return f"Started daemon via {' '.join(cmd)}"
+            except Exception:
+                continue
+    return None
+
+
+def _connect_docker() -> docker.DockerClient:
     host = resolve_docker_host()
     if host:
         return docker.DockerClient(base_url=host, timeout=180)
     return docker.from_env(timeout=180)
+
+
+def get_docker_client(
+    autostart: bool = False,
+    emit: Emit | None = None,
+    timeout_s: float | None = None,
+) -> docker.DockerClient:
+    """Return a connected DockerClient, optionally auto-starting Docker if unreachable."""
+    client: docker.DockerClient | None = None
+    try:
+        client = _connect_docker()
+        client.ping()
+        return client
+    except Exception as first_exc:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+        if not autostart or not _autostart_enabled():
+            raise
+
+        wait_s = _autostart_timeout() if timeout_s is None else timeout_s
+        step = (
+            LifecycleStep(
+                emit,
+                "docker_autostart",
+                "Starting Docker engine",
+                "Docker daemon is not running. Attempting to start it automatically and wait until ready.",
+                equivalent=True,
+            )
+            if emit is not None
+            else None
+        )
+        launched = _try_start_docker_daemon()
+        if not launched:
+            msg = f"Docker daemon is not running and could not be started automatically: {first_exc}"
+            if step is not None:
+                step.finish(msg, status="failed", exit_code=1)
+            raise RuntimeError(msg) from first_exc
+
+        deadline = time.monotonic() + wait_s
+        last_exc: Exception = first_exc
+        while time.monotonic() < deadline:
+            time.sleep(2.0)
+            candidate: docker.DockerClient | None = None
+            try:
+                candidate = _connect_docker()
+                candidate.ping()
+                if step is not None:
+                    step.finish(f"{launched}\nDocker daemon is ready.", status="completed", exit_code=0)
+                return candidate
+            except Exception as exc:
+                last_exc = exc
+                if candidate is not None:
+                    try:
+                        candidate.close()
+                    except Exception:
+                        pass
+
+        msg = f"{launched}, but Docker daemon did not become ready within {wait_s:.0f}s: {last_exc}"
+        if step is not None:
+            step.finish(msg, status="failed", exit_code=1)
+        raise RuntimeError(msg) from last_exc
 
 
 def docker_env() -> dict[str, str]:
@@ -512,7 +638,7 @@ class EphemeralContainerSession:
         }
 
     def __enter__(self) -> "EphemeralContainerSession":
-        self.client = get_docker_client()
+        self.client = get_docker_client(autostart=True, emit=self.emit)
         try:
             ensure_toolkit_image(self.client, self.image, self.emit)
         except Exception:

@@ -101,7 +101,7 @@ class Recorder:
 def test_container_lifecycle_records_creation_execution_and_removal(monkeypatch):
     fake = FakeDocker()
     emit = Recorder()
-    monkeypatch.setattr(containers, "get_docker_client", lambda: fake)
+    monkeypatch.setattr(containers, "get_docker_client", lambda *args, **kwargs: fake)
     with containers.EphemeralContainerSession(
         image=containers.REPO_SCANNER_IMAGE, emit=emit,
         volumes={"/tmp/my repo": {"bind": "/target", "mode": "ro"}},
@@ -187,7 +187,7 @@ def test_teardown_reports_container_that_remains(monkeypatch):
     fake = FakeDocker()
     fake.keep_after_remove = True
     emit = Recorder()
-    monkeypatch.setattr(containers, "get_docker_client", lambda: fake)
+    monkeypatch.setattr(containers, "get_docker_client", lambda *args, **kwargs: fake)
     with pytest.raises(RuntimeError):
         with containers.EphemeralContainerSession(image=containers.REPO_SCANNER_IMAGE, emit=emit):
             raise RuntimeError("scanner failed")
@@ -263,7 +263,7 @@ def test_pdf_audit_includes_all_lifecycle_steps(monkeypatch, tmp_path):
 
     fake = FakeDocker()
     emit = Recorder()
-    monkeypatch.setattr(containers, "get_docker_client", lambda: fake)
+    monkeypatch.setattr(containers, "get_docker_client", lambda *args, **kwargs: fake)
     with containers.EphemeralContainerSession(image=containers.REPO_SCANNER_IMAGE, emit=emit) as session:
         for _ in range(32):
             session.exec_command("trivy", "trivy fs /target")
@@ -284,3 +284,95 @@ def test_pdf_audit_includes_all_lifecycle_steps(monkeypatch, tmp_path):
     assert f"docker rm {fake.id}" in text
     assert "404 Not Found" in text
     assert f"inside {fake.name}" in text
+
+
+def test_get_docker_client_already_running_skips_autostart(monkeypatch):
+    class AliveClient:
+        def ping(self):
+            return True
+
+        def close(self):
+            pass
+
+    launched = []
+    monkeypatch.setattr(containers, "_connect_docker", lambda: AliveClient())
+    monkeypatch.setattr(containers, "_try_start_docker_daemon", lambda: launched.append(True) or "launched")
+    client = containers.get_docker_client(autostart=True, emit=Recorder())
+    assert isinstance(client, AliveClient)
+    assert launched == []
+
+
+def test_get_docker_client_autostart_launches_and_waits(monkeypatch):
+    class FakeClient:
+        def __init__(self, alive: bool):
+            self.alive = alive
+
+        def ping(self):
+            if not self.alive:
+                raise RuntimeError("daemon not running")
+            return True
+
+        def close(self):
+            pass
+
+    attempts = {"n": 0}
+
+    def fake_connect():
+        attempts["n"] += 1
+        return FakeClient(alive=attempts["n"] >= 3)
+
+    launched = []
+    emit = Recorder()
+    monkeypatch.delenv("MANTIS_AUTOSTART_DOCKER", raising=False)
+    monkeypatch.setattr(containers, "_connect_docker", fake_connect)
+    monkeypatch.setattr(containers, "_try_start_docker_daemon", lambda: launched.append(True) or "Launched Docker Desktop")
+    monkeypatch.setattr(containers.time, "sleep", lambda _: None)
+
+    client = containers.get_docker_client(autostart=True, emit=emit, timeout_s=10)
+    assert client.alive is True
+    assert launched == [True]
+    assert emit.end("docker_autostart").metadata["status"] == "completed"
+
+
+def test_get_docker_client_autostart_disabled_by_env(monkeypatch):
+    class DeadClient:
+        def ping(self):
+            raise RuntimeError("daemon down")
+
+        def close(self):
+            pass
+
+    launched = []
+    monkeypatch.setenv("MANTIS_AUTOSTART_DOCKER", "0")
+    monkeypatch.setattr(containers, "_connect_docker", lambda: DeadClient())
+    monkeypatch.setattr(containers, "_try_start_docker_daemon", lambda: launched.append(True) or "launched")
+
+    with pytest.raises(RuntimeError, match="daemon down"):
+        containers.get_docker_client(autostart=True, emit=Recorder())
+    assert launched == []
+
+
+def test_get_docker_client_autostart_timeout_raises(monkeypatch):
+    class DeadClient:
+        def ping(self):
+            raise RuntimeError("still starting")
+
+        def close(self):
+            pass
+
+    clock = {"t": 0.0}
+
+    def fake_monotonic():
+        clock["t"] += 3.0
+        return clock["t"]
+
+    emit = Recorder()
+    monkeypatch.delenv("MANTIS_AUTOSTART_DOCKER", raising=False)
+    monkeypatch.setattr(containers, "_connect_docker", lambda: DeadClient())
+    monkeypatch.setattr(containers, "_try_start_docker_daemon", lambda: "Launched Docker Desktop")
+    monkeypatch.setattr(containers.time, "sleep", lambda _: None)
+    monkeypatch.setattr(containers.time, "monotonic", fake_monotonic)
+
+    with pytest.raises(RuntimeError, match="did not become ready"):
+        containers.get_docker_client(autostart=True, emit=emit, timeout_s=5)
+    assert emit.end("docker_autostart").metadata["status"] == "failed"
