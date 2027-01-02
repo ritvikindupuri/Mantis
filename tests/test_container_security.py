@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,7 @@ def test_classification(target, expected, tmp_path, monkeypatch):
     assert classify_target(target) == expected
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows forbids ':' in directory names")
 def test_existing_paths_stay_repositories(tmp_path):
     repo = tmp_path / "myrepo:tag"
     repo.mkdir()
@@ -156,7 +158,15 @@ def test_api_accepts_container_targets(monkeypatch, tmp_path):
     store = ScanStore(db_path=tmp_path / "api.db")
     started = []
 
-    def fake_run(scan_id, target, authorized=False, owner_github=None, on_event=None):
+    def fake_run(
+        scan_id,
+        target,
+        authorized=False,
+        owner_github=None,
+        require_verification=False,
+        verify_token=None,
+        on_event=None,
+    ):
         started.append(target)
         return ScanRecord(id=scan_id, target=target, status=ScanStatus.COMPLETED, target_type=classify_target(target))
 

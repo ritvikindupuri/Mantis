@@ -116,13 +116,21 @@ def generate_pdf_report(record: ScanRecord, events: list[ScanEvent], output_path
     )
 
     # Metadata summary table
+    meta_val_style = ParagraphStyle(
+        "MMetaVal",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.2,
+        leading=10.5,
+        textColor=colors.HexColor("#0F172A"),
+    )
     auth_mode = record.authorization.mode.value if record.authorization else "unknown"
     auth_note = "Authorized Full Assessment" if (record.authorization and record.authorization.allowed_active) else "Passive Recon Only (Unconfirmed Public Target)"
     meta_rows = [
-        ["Target", escape(record.target), "Risk Rating", f"{record.summary.risk_rating} ({record.summary.risk_score}/100)"],
-        ["Classification", (record.target_type.value if record.target_type else "unknown"), "Total Findings", str(record.summary.total_findings)],
-        ["Authorization Gate", f"{auth_mode} ({auth_note})", "Duration", f"{record.duration_seconds or 0:.1f}s"],
-        ["Scanners Executed", ", ".join(record.summary.scanners_executed) or "none", "Agent Engine", record.summary.ai_provider],
+        ["Target", Paragraph(escape(record.target), meta_val_style), "Risk Rating", Paragraph(escape(f"{record.summary.risk_rating} ({record.summary.risk_score}/100)"), meta_val_style)],
+        ["Classification", Paragraph(escape(record.target_type.value if record.target_type else "unknown"), meta_val_style), "Total Findings", Paragraph(escape(str(record.summary.total_findings)), meta_val_style)],
+        ["Authorization Gate", Paragraph(escape(f"{auth_mode} ({auth_note})"), meta_val_style), "Duration", Paragraph(escape(f"{record.duration_seconds or 0:.1f}s"), meta_val_style)],
+        ["Scanners Executed", Paragraph(escape(", ".join(record.summary.scanners_executed) or "none"), meta_val_style), "Agent Engine", Paragraph(escape(record.summary.ai_provider), meta_val_style)],
     ]
     meta_tbl = Table(meta_rows, colWidths=[1.35 * inch, 2.85 * inch, 1.15 * inch, 1.85 * inch])
     meta_tbl.setStyle(
@@ -134,10 +142,12 @@ def generate_pdf_report(record: ScanRecord, events: list[ScanEvent], output_path
                 ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
                 ("FONTSIZE", (0, 0), (-1, -1), 8.2),
                 ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                 ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
             ]
         )
     )
